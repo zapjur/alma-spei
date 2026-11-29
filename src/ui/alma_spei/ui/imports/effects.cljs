@@ -12,9 +12,9 @@
   (try (when (and (string? text) (<= (count text) (* 4 1024 1024)))
          (js->clj (js/JSON.parse text) :keywordize-keys true))
        (catch :default _ nil)))
-(defn batch-info [body]
+(defn batch-info [body source]
   (let [batch (:batch body)
-        valid-batch? (and (validation/valid? contract/batch batch) (= "bank" (:source-type batch)))
+        valid-batch? (and (validation/valid? contract/batch batch) (= source (:source-type batch)))
         id (if (validation/valid? contract/identifier (:batch-id body)) (:batch-id body)
                (when valid-batch? (:id batch)))]
     (cond-> {}
@@ -26,9 +26,9 @@
     409 (if retry? :retry-conflict :duplicate)
     400 (case (:code body) "empty-file" :empty-file "validation" :validation :invalid-file)
     (if mutation? :uncertain :unavailable)))
-(defn valid-page? [data {:keys [batch-id offset limit]} upload?]
+(defn valid-page? [data {:keys [batch-id offset limit source] :or {source "bank"}} upload?]
   (and (validation/valid? (if upload? contract/upload-response contract/rows-response) data)
-       (= "bank" (get-in data [:batch :source-type]))
+       (= source (get-in data [:batch :source-type]))
        (or (not upload?) (= "review" (get-in data [:batch :state])))
        (or upload? (= batch-id (get-in data [:batch :id])))
        (= (:limit data) (if upload? 25 limit)) (= (:offset data) (if upload? 0 offset))
@@ -40,12 +40,12 @@
       (#{401 403} status) {:error (error-kind status nil false upload?)}
       (<= 200 status 299) (if (valid-page? body request upload?) {:data body}
                               (merge {:error (if upload? :uncertain :invalid-response)}
-                                     (when upload? (batch-info body))))
-      :else (let [info (when upload? (batch-info body))
+                                     (when upload? (batch-info body (get request :source "bank")))))
+      :else (let [info (when upload? (batch-info body (get request :source "bank")))
                   error (error-kind status body (some? (:retry request)) upload?)]
               (merge {:error (if (and (= error :uncertain) (:batch info)) :processing-failed error)} info)))))
 
-(defn request! [xhr-factory dispatch {:keys [request-id file csrf separator retry batch-id offset limit] :as request} upload?]
+(defn request! [xhr-factory dispatch {:keys [request-id file csrf separator retry batch-id offset limit source] :or {source "bank"} :as request} upload?]
   (abort!)
   (let [xhr (xhr-factory)
         done? (atom false)
@@ -78,7 +78,7 @@
       (if upload?
         (let [data (js/FormData.)]
           (.append data "file" file)
-          (.append data "source" "bank")
+          (.append data "source" source)
           (when (contains? #{"," ";"} separator) (.append data "separator" separator))
           (when retry
             (.append data "retry-batch-id" (:id retry))
