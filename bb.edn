@@ -1,7 +1,8 @@
 {:min-bb-version "1.12.218"
  :paths ["dev"]
  :tasks
- {:requires ([alma-spei.dev.tasks :as tasks])
+ {:requires ([alma-spei.dev.tasks :as tasks]
+             [alma-spei.dev.source-fixtures :as source-fixtures])
   init {:doc "Create protected local database secrets without replacing existing files."
         :task (apply tasks/init! *command-line-args*)}
   db-up {:doc "Start local PostgreSQL and wait until it is healthy."
@@ -14,6 +15,8 @@
                 :task (tasks/create-admin!)}
   seed-demo {:doc "Load 20 synthetic profiles and 30 payments; requires an existing administrator username."
              :task (tasks/seed-demo! *command-line-args*)}
+  source-fixtures {:doc "Generate fictional master and tax XLSX/CSV fixtures. Accepts an optional output directory."
+                   :task (source-fixtures/generate! *command-line-args*)}
   api {:doc "Start the backend on loopback using local runtime credentials."
        :task (tasks/start-api!)}
   repl {:doc "Start REPLy, a local editor nREPL, and backend reload-on-save."

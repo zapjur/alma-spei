@@ -128,3 +128,17 @@ the commit, operating system, tool versions, failed command or file, and visible
 message. Native Windows acceptance remains pending until these checks actually run
 there. Stop the backend with Ctrl+D and the UI with Ctrl+C; `bb db-down` stops the
 database while preserving its volume.
+
+## Generate master and 1.5% tax samples
+
+Run `bb source-fixtures` to create four fictional files under
+`target/synthetic-workbooks/`, or pass an output directory. Rerunning the task
+produces identical bytes, so upload duplicate checks will recognize the files.
+
+| Files | Contents |
+| --- | --- |
+| `synthetic-master.xlsx`, `synthetic-master.csv` | One fictional profile with the complete header, annual observations for 2021–2025 including an empty cell, and a monthly observation. |
+| `synthetic-tax.xlsx`, `synthetic-tax.csv` | Row 2 contains a synthetic-data label, row 3 contains headers, and rows 4–5 cover separate taxpayer and spouse details and an anonymous transfer. |
+
+Use UTF-8 with an explicit semicolon separator for CSV. The XLSX files are
+values-only. Upload the samples with master and tax support from task #67.
