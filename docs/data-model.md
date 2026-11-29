@@ -181,3 +181,9 @@ Task #70 exposes merge and archive via `POST /api/donors/:id/merge` and
 Origin, and session-bound CSRF. The merge route returns the updated source
 and target profiles and the number of reassigned payments. The archive
 route returns the archived profile.
+
+Task #71 adds the staff merge and archive dialogs to active donor cards.
+Staff search active profiles, choose each differing field, and confirm which
+card stays active. After a merge, the screen opens the retained profile and
+refreshes its payments, history, and the donor list. A stale response requires
+reloading the card before a new confirmation.
