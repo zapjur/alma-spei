@@ -42,4 +42,4 @@
        auth/wrap-body-limit
        middleware/wrap-safe-errors
        wrap-content-type
-       middleware/wrap-security-headers)))
+       (middleware/wrap-security-headers settings))))

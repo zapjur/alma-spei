@@ -40,7 +40,7 @@ bb db-up
 
 bb migrate
 bb create-admin # First setup only; interactive terminal required.
-clojure -M:repl
+ALMA_UI_WATCH=true bb repl
 ```
 
 The backend task supplies local runtime credentials. The listener is
@@ -51,7 +51,11 @@ bb ui
 ```
 
 Open the application after the first browser compilation. Jetty serves both API
-and assets; shadow-cljs supplies hot reload. Restarting the browser root is
+and assets; shadow-cljs supplies hot reload on loopback port 9630. The explicit
+`ALMA_UI_WATCH=true` setting is for development only. The default Content
+Security Policy permits scripts and connections from the application origin and
+forbids embedding. The watch setting permits script evaluation and a WebSocket
+to the loopback watcher while keeping frame protection. Restarting the browser root is
 idempotent. Exit REPLy with Ctrl-D or `(exit)`; shutdown stops the backend,
 watcher and nREPL and removes `.nrepl-port`. `bb repl` runs the same entry point
 with reproducible CLI settings. `bb api` remains available without REPL tooling.

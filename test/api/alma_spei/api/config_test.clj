@@ -31,3 +31,12 @@
     (is (false? (:synthetic-imports (config/resolve-config defaults {} (assoc base "ALMA_SYNTHETIC_IMPORTS" "false") slurp))))
     (doseq [value ["yes" "1" "TRUE" ""]]
       (is (thrown? clojure.lang.ExceptionInfo (config/resolve-config defaults {} (assoc base "ALMA_SYNTHETIC_IMPORTS" value) slurp))))))
+
+(deftest ui-watch-is-explicit-and-restricted-to-development
+  (let [base {"ALMA_DB_PASSWORD" "synthetic-config-secret"}]
+    (is (not (:ui-watch (config/resolve-config defaults {} base slurp))))
+    (is (true? (:ui-watch (config/resolve-config defaults {} (assoc base "ALMA_UI_WATCH" "true") slurp))))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (config/resolve-config defaults {} (assoc base "ALMA_UI_WATCH" "true" "ALMA_ENV" "test") slurp)))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (config/resolve-config defaults {} (assoc base "ALMA_UI_WATCH" "yes") slurp)))))
