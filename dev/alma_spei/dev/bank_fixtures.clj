@@ -40,8 +40,8 @@
 (defn zip-bytes [parts]
   (let [out (ByteArrayOutputStream.)]
     (with-open [zip (ZipOutputStream. out)]
-      (doseq [[name value] parts]
-        (.putNextEntry zip (ZipEntry. name))
+      (doseq [[name value] (sort-by key parts)]
+        (.putNextEntry zip (doto (ZipEntry. name) (.setTime 0)))
         (.write zip (.getBytes ^String value "UTF-8"))
         (.closeEntry zip)))
     (.toByteArray out)))
