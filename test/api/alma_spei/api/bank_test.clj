@@ -106,8 +106,7 @@
 
 (deftest ambiguous-bank-csv-amounts-retain-source-text-without-a-financial-value
   (let [amounts ["1.000" "25.500" " -999.999 " "+123.456" "0.125" "1234.567" "1,000" "1000" "1.0000"]
-        result (csv (str/join "\n" (map #(str "2026-01-02;Synthetic Sender;;"
-                                             %) amounts)) ";")
+        result (csv (str/join "\n" (map #(str "2026-01-02;Synthetic Sender;;" %) amounts)) ";")
         rows (:rows result)]
     (is (= (mapv str/trim amounts) (mapv #(get-in % [:payload :source-amount]) rows)))
     (is (= (repeat 4 ["ambiguous-amount"]) (map :validation-codes (take 4 rows))))
