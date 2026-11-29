@@ -17,4 +17,5 @@
       (repository/query tx ["INSERT INTO donor_audit_changes(event_id,field_name,before_value,after_value) VALUES (?,?,?::jsonb,?::jsonb)"
                             event (.replace (name field) "-" "_")
                             (slurp (muuntaja/encode "application/json" before))
-                            (slurp (muuntaja/encode "application/json" after))]))))
+                            (slurp (muuntaja/encode "application/json" after))]))
+    event))

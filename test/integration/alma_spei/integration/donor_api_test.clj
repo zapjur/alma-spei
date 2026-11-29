@@ -1,6 +1,9 @@
 (ns alma-spei.integration.donor-api-test
   (:require [alma-spei.api.audit.donors :as audit]
             [alma-spei.api.auth.service :as auth]
+            [alma-spei.api.catalog :as catalog]
+            [alma-spei.common.contracts.donors :as contract]
+            [alma-spei.common.validation :as validation]
             [alma-spei.api.db.migrations :as migrations]
             [alma-spei.api.donors.repository :as repository]
             [alma-spei.api.donors.service :as service]
@@ -200,3 +203,83 @@
           (is (= 200 (.statusCode response)))
           (is (= (:id donor) (get-in (muuntaja/decode "application/json" (.getBytes (.body response) "UTF-8")) [:donor :id]))))
         (finally (system/stop! running))))))
+
+(defn donor-action [action profile input]
+  (let [{:keys [ds token csrf]} *context*]
+    (service/execute! ds token action (:id profile) input csrf)))
+
+(defn merge-input [source target choices]
+  {:target-id (:id target) :source-version (:version source) :target-version (:version target)
+   :field-choices choices})
+
+(deftest merge-archives-source-preserves-each-payment-and-records-lineage
+  (let [source (create! (assoc profile :street "Synthetic Source Street"))
+        target (create! (assoc profile :street "Synthetic Target Street"))
+        {:keys [ds actor]} *context*
+        source-id (UUID/fromString (:id source))
+        target-id (UUID/fromString (:id target))
+        payment-ids (vec (repeatedly 2 #(UUID/randomUUID)))]
+    (doseq [payment payment-ids]
+      (repository/query ds ["INSERT INTO donations(id,donor_id,amount,currency,received_on,created_by) VALUES (?,?,12.30,'PLN','2026-01-05',?)"
+                            payment source-id actor]))
+    (let [revision (catalog/version ds)
+          before (repository/query ds ["SELECT id,amount,currency,received_on,created_by,created_at FROM donations ORDER BY id"])
+          result (donor-action :merge source (merge-input source target {:street "source"}))
+          line (repository/one ds ["SELECT source_donor_id,target_donor_id FROM donor_merges"])
+          source-audit (:events (donor-action :history source {}))
+          target-audit (:events (donor-action :history target {}))]
+      (is (validation/valid? contract/merge-response result))
+      (is (= 2 (:moved-donations result)))
+      (is (= [false 2] ((juxt :is-active :version) (:source result))))
+      (is (= ["Synthetic Source Street" 2] ((juxt :street :version) (:target result))))
+      (is (= {:source-donor-id source-id :target-donor-id target-id} line))
+      (is (= before (repository/query ds ["SELECT id,amount,currency,received_on,created_by,created_at FROM donations ORDER BY id"])))
+      (is (= (set payment-ids) (set (map :donation-id (repository/query ds ["SELECT donation_id FROM donor_merge_payments"])))))
+      (is (= #{[target-id 2]} (set (map (juxt :donor-id :version) (repository/query ds ["SELECT donor_id,version FROM donations"])))))
+      (is (= [{:field "is-active" :before true :after false}] (:changes (first source-audit))))
+      (is (= [{:field "street" :before "Synthetic Target Street" :after "Synthetic Source Street"}] (:changes (first target-audit))))
+      (is (every? #(= "merge" (:action (first %))) [source-audit target-audit]))
+      (is (= (str actor) (:actor-id (first source-audit))))
+      (is (< revision (catalog/version ds)))
+      (is (= [(:id target)] (mapv :id (:donors (donor-action :list nil {})))))
+      (is (thrown? Exception (migratus/down (migrations/migration-config (:migrator fixture/*database*)) 202611290001))))))
+
+(deftest archive-preserves-financial-attribution-and-rejects-stale-versions
+  (let [source (create! profile)
+        {:keys [ds actor]} *context*
+        id (UUID/fromString (:id source))
+        payment (UUID/randomUUID)]
+    (repository/query ds ["INSERT INTO donations(id,donor_id,amount,currency,received_on,created_by) VALUES (?,?,12.30,'PLN','2026-01-05',?)"
+                          payment id actor])
+    (let [revision (catalog/version ds)
+          result (donor-action :archive source {:version 1})]
+      (is (= #{:donor} (set (keys result))))
+      (is (= [false 2] ((juxt :is-active :version) (:donor result))))
+      (is (= {:donor-id id :version 1} (repository/one ds ["SELECT donor_id,version FROM donations WHERE id=?" payment])))
+      (is (= "archive" (:action (first (:events (donor-action :history source {}))))))
+      (is (< revision (catalog/version ds)))
+      (is (= "stale-donor" (try (donor-action :archive source {:version 1}) nil
+                                (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))
+
+(deftest merge-needs-explicit-choices-is-atomic-and-serializes-competing-requests
+  (let [source (create! (assoc profile :name "Synthetic Source"))
+        target (create! (assoc profile :name "Synthetic Target"))
+        input (merge-input source target {:name "target"})
+        ds (:ds *context*)
+        status #(try (donor-action :merge source %) :ok
+                     (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))]
+    (is (= "merge-field-choices" (status (assoc input :field-choices {}))))
+    (is (= "same-donor" (status (assoc input :target-id (:id source)))))
+    (is (= "stale-donor" (status (assoc input :target-version 3))))
+    (let [revision (catalog/version ds)]
+      (with-redefs [repository/move-payments! (fn [& _] (throw (ex-info "Synthetic transaction failure" {})))]
+        (is (thrown? Exception (donor-action :merge source input))))
+      (is (= revision (catalog/version ds)))
+      (is (empty? (repository/query ds ["SELECT * FROM donor_merges"])))
+      (is (= source (:donor (donor-action :detail source {})))))
+    (let [gate (promise)
+          first-request (future @gate (status input))
+          second-request (future @gate (status input))]
+      (deliver gate true)
+      (is (= #{:ok "stale-donor"} #{(deref first-request 10000 :timeout)
+                                    (deref second-request 10000 :timeout)})))))

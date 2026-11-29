@@ -365,3 +365,28 @@
       (is (= 409 (:status undo)))
       (is (= [{:code "dependent-records" :entity-id (str donor)}] (get-in undo [:body :blockers])))
       (is (= 1 (count-of "active_donations"))))))
+
+(deftest donor-management-changes-block-undo-of-an-affected-import
+  (let [result (commit! (plan!))
+        donor (str (first (ids "donors")))
+        {:keys [ds token csrf]} fixture/*context*
+        target (:donor (donor-service/execute! ds token :create nil
+                                               {:entity-type "organization" :name "Synthetic Merge Target" :city "Synthetic City"} csrf))
+        merged (donor-service/execute! ds token :merge donor
+                                       {:target-id (:id target) :source-version 1 :target-version 1
+                                        :field-choices {:name "target"}} csrf)
+        blocked (undo! result)]
+    (is (= 1 (:moved-donations merged)))
+    (is (= 409 (:status blocked)))
+    (is (= #{"changed-donor" "changed-payment"} (set (map :code (get-in blocked [:body :blockers])))))
+    (is (= 1 (count-of "active_donations")))))
+
+(deftest archiving-an-import-created-donor-blocks-undo
+  (let [result (commit! (plan!))
+        donor (str (first (ids "donors")))
+        {:keys [ds token csrf]} fixture/*context*]
+    (donor-service/execute! ds token :archive donor {:version 1} csrf)
+    (let [blocked (undo! result)]
+      (is (= 409 (:status blocked)))
+      (is (= [{:code "changed-donor" :entity-id donor}] (get-in blocked [:body :blockers])))
+      (is (= 1 (count-of "active_donations"))))))
