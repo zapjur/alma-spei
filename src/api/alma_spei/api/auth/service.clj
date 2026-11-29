@@ -46,14 +46,16 @@
         (query tx ["UPDATE sessions SET last_activity=now() WHERE token_digest=?" (crypto/digest token)]))
       row)))
 
-(defn authorize! [tx token administrator? limited?]
-  (let [u (session! tx token true)]
-    (when-not u (fail! 401 "unauthenticated" "Zaloguj się ponownie."))
-    (when (and (not limited?) (:password-change-required u))
-      (fail! 403 "password-change-required" "Najpierw zmień hasło tymczasowe."))
-    (when (and administrator? (not (:administrator u)))
-      (fail! 403 "forbidden" "Brak uprawnień do zarządzania kontami."))
-    u))
+(defn authorize!
+  ([tx token administrator? limited?] (authorize! tx token administrator? limited? true))
+  ([tx token administrator? limited? touch?]
+   (let [u (session! tx token touch?)]
+     (when-not u (fail! 401 "unauthenticated" "Zaloguj się ponownie."))
+     (when (and (not limited?) (:password-change-required u))
+       (fail! 403 "password-change-required" "Najpierw zmień hasło tymczasowe."))
+     (when (and administrator? (not (:administrator u)))
+       (fail! 403 "forbidden" "Brak uprawnień do zarządzania kontami."))
+     u)))
 
 (defn issue-session! [tx u csrf]
   (let [token (crypto/token)]
@@ -163,10 +165,10 @@
               {:user (public-user (user-row tx id))})))))))
 
 (defn change-password! [ds token input csrf]
-  (validate! contract/change-password input)
   (jdbc/with-transaction [tx ds]
     (lock! tx)
     (let [u (authorize! tx token false true)]
+      (validate! contract/change-password input)
       (when-not (:password-hash u)
         (fail! 403 "no-local-credential" "To konto nie korzysta z lokalnego hasła."))
       (if-not (throttle! tx [[(str "password:" (:id u)) 5]])
