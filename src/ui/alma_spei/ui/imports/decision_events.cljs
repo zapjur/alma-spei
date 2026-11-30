@@ -53,7 +53,9 @@
         (update-in [:review :aux] dissoc :payments)
         (assoc-in [:review :choosing] false)
         (cond-> (get-in db [:review :resolving])
-          (assoc-in [:review :editor :draft :financial] empty-financial))) db))
+          (assoc-in [:review :editor :draft :financial] empty-financial))
+        (update-in [:review :editor :draft :financial :currency]
+                   #(if (str/blank? %) (or (get-in db [:review :automation :data :policy :currency]) "") %))) db))
 (defn build-input [state]
   (let [editor (:editor state) draft (:draft editor)]
     (-> draft (assoc :catalog-version (:catalog-version editor) :batch-version (:batch-version editor) :version (or (get-in editor [:current :version]) 0))
@@ -146,11 +148,19 @@
                     result (if mutation? (update result :db update-in [:review :editor] dissoc :advance-after-save :use-after-save) result)]
                 (if (= error :blocked) (assoc result :dispatch [:decision/aux :blockers 0]) result))
         (contains? #{:reconcile :reconciliation} op)
-        {:db (-> db (assoc-in [:review :automation] {:status :ready :data data}) (assoc-in [:review :work :batch] (:batch data)))}
+        {:db (cond-> (-> db (assoc-in [:review :automation] {:status :ready :data data})
+                         (assoc-in [:review :work :batch] (:batch data)))
+               (get-in db [:review :resolving])
+               (assoc-in [:review :resolution] (:selected-exception data)))}
         (= op :decision-load)
-        {:db (-> db (assoc-in [:review :editor] {:status :ready :row (:row data) :catalog-version (:catalog-version data) :batch-version (get-in data [:batch :version]) :current (:decision data)
-                                                 :draft (draft-from (:decision data)) :initial (draft-from (:decision data))})
-                 (assoc-in [:review :work :batch] (:batch data)))}
+        (let [draft (draft-from (:decision data))
+              currency (get-in db [:review :automation :data :policy :currency])
+              draft (cond-> draft
+                      (and currency (str/blank? (get-in draft [:financial :currency]))) (assoc-in [:financial :currency] currency))]
+          {:db (-> db (assoc-in [:review :editor] {:status :ready :row (:row data) :catalog-version (:catalog-version data)
+                                                   :batch-version (get-in data [:batch :version]) :current (:decision data)
+                                                   :draft draft :initial draft})
+                   (assoc-in [:review :work :batch] (:batch data)))})
         (= op :decision-save)
         (let [advance (get-in db [:review :editor :advance-after-save])
               result (-> db (update-in [:review :editor] assoc :status :ready :error nil :requires-reload false
@@ -230,7 +240,9 @@
 
 (defn automatic-report [db [_ offset queue]]
   (if (get-in db [:review :work :batch-id])
-    (request db [:automation] :reconciliation {:limit 25 :offset offset :queue (or queue "exceptions")}) {:db db}))
+    (request db [:automation] :reconciliation
+             (cond-> {:limit 25 :offset offset :queue (or queue "exceptions")}
+               (get-in db [:review :resolving]) (merge (get-in db [:review :selected])))) {:db db}))
 (defn automatic-run [db [_ csrf policy]]
   (if (and csrf (get-in db [:review :work :batch]) (not (dirty? (:review db)))
            (not (busy? (:review db))) (not= :loading (get-in db [:review :automation :status])))

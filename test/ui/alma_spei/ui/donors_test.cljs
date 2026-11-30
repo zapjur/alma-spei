@@ -161,7 +161,8 @@
     (let [result (management/saved (:db submitting) [:donors/management-saved request-id {:data {:target target}}])]
       (is (= (:id target) (get-in result [:db :donors :detail :id])))
       (is (= :merged (get-in result [:db :donors :detail :notice])))
-      (is (= [:donors/card-request :donors/card-request :donors/request] (mapv first (:fx result)))))
+      (is (some #{[:donors/replace-location (:id target)]} (:fx result)))
+      (is (= [:donors/card-request :donors/card-request :donors/request :donors/replace-location] (mapv first (:fx result)))))
     (let [failure (management/saved (:db submitting) [:donors/management-saved request-id {:error :conflict}])]
       (is (= :blocked (get-in failure (into [:db] (conj management/path :status)))))
       (is (nil? (:donors/card-request (management/save (:db failure) [:donors/management-save "csrf"])))))))

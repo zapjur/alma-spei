@@ -150,7 +150,7 @@
     (is (nil? (:dispatch result)))))
 
 (deftest blocker-navigation-finds-physical-row-across-pages-and-ignores-stale-results
-  (let [started (review-events/find-row (ready) [:review/find-row 1 73])
+  (let [started (review-events/open (ready) [:review/open {:batch-id fixture/id :offset 25 :exception {:worksheet 1 :row 73}}])
         first-id (get-in started [:review/request :request-id])
         first-page (assoc review/page :rows [fixture/row] :offset 0 :limit 25 :total 26)
         next-page (review-events/loaded (:db started) [:review/loaded :rows first-id {:data first-page}])
@@ -161,6 +161,7 @@
     (is (= {:worksheet 1 :row 73} (get-in found [:db :review :selected])))
     (is (= :decision-load (get-in found [:decision/request :op])))
     (is (nil? (get-in found [:db :review :find-row])))
+    (is (= [:decision/automatic-report 25] (:dispatch found)))
     (is (= {:db (:db next-page)}
            (review-events/loaded (:db next-page) [:review/loaded :rows first-id {:data first-page}])))))
 
@@ -194,7 +195,7 @@
                       (events/field [:decision/field [:financial :disposition] "new"]))
         save (fn [state] (:decision/request (events/save-next state [:decision/save-next "csrf"])))]
     (is (= fixture/other-id (:donor-id input)))
-    (is (nil? (get-in input [:financial :currency])))
+    (is (= "PLN" (get-in input [:financial :currency])))
     (is (nil? (save selected)))
     (is (nil? (save confirmed)))
     (is (= :decision-save (:op (save (events/field confirmed [:decision/field [:financial :overlap-checked] true])))))))

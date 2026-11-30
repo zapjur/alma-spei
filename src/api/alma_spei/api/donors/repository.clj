@@ -13,7 +13,7 @@
   (one tx [(str "SELECT * FROM donors WHERE id=?" (when lock? " FOR UPDATE")) id]))
 
 (defn list-donors [tx {:keys [search entity-type status sort-by sort-direction limit offset]}]
-  (let [where " WHERE (?::text IS NULL OR strpos(lower(name), lower(?)) > 0) AND (?::text IS NULL OR entity_type=?) AND (?='all' OR is_active=?)"
+  (let [where " WHERE (?::text IS NULL OR strpos(translate(lower(concat_ws(' ', name, street, postal_code, city)), 'ąćęłńóśźż', 'acelnoszz'), translate(lower(?), 'ąćęłńóśźż', 'acelnoszz')) > 0) AND (?::text IS NULL OR entity_type=?) AND (?='all' OR is_active=?)"
         args [search search entity-type entity-type status (= status "active")]
         ;; SQL fragments come only from these fixed maps, never request text.
         column (get {"name" "lower(name)" "city" "lower(city)" "entity-type" "entity_type"} sort-by "lower(name)")

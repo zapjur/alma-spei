@@ -2,6 +2,7 @@
   (:require [alma-spei.common.contracts.reconciliation :as contract]
             [alma-spei.ui.display :as display]
             [alma-spei.ui.imports.decision-views :as decisions]
+            [alma-spei.ui.imports.review-location :as location]
             [re-frame.core :as rf]
             [reagent.core :as r]))
 
@@ -28,7 +29,7 @@
        [:option {:value ""} "Nie wiem — pokaż wyjątki"] [:option {:value "individual"} "Osoby"]
        [:option {:value "business"} "Firmy"] [:option {:value "organization"} "Organizacje"]]]
      [:button {:type "submit" :class "button-primary" :disabled (= :loading (get-in state [:automation :status]))} "Dopasuj i pokaż podsumowanie"]]))
-(defn queue-panel [{:keys [queue exact-matches exact-match-count exceptions limit offset counts policy]} busy?]
+(defn queue-panel [{:keys [queue exact-matches exact-match-count exceptions limit offset counts policy batch]} busy?]
   (let [exact? (= "exact" queue)
         total (if exact? exact-match-count (:exceptions counts))
         go #(rf/dispatch [:decision/automatic-report %1 %2])]
@@ -56,7 +57,8 @@
            [:p (str (or (display/calendar-date (get-in row [:payload :date])) "—") " · " (or (display/amount (get-in row [:payload :amount])) "—") " " (:currency policy))]
            [:p (get reasons reason (get reasons "manual-review"))]]
           [:button {:type "button" :disabled busy?
-                    :on-click #(rf/dispatch [:review/find-row (:worksheet-index row) (:row-number row)])} "Wyjaśnij tę pozycję"]]))
+                    :on-click #(location/open! {:batch-id (:id batch) :offset offset
+                                                :exception {:worksheet (:worksheet-index row) :row (:row-number row)}})} "Wyjaśnij tę pozycję"]]))
      (when (or (pos? offset) (> total limit))
        [:nav {:class "import-pagination" :aria-label "Strony przelewów"}
         [:button {:type "button" :disabled (or busy? (zero? offset))

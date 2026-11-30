@@ -21,14 +21,16 @@
 (deftest links-contain-only-batch-and-page-and-survive-authentication
   (is (= {:offset 0} (location/parse "#review")))
   (is (= {:batch-id id :offset 25} (location/parse (str "#review/" id "/25"))))
+  (let [route {:batch-id id :offset 25 :exception {:worksheet 1 :row 47}}]
+    (is (= route (location/parse (location/fragment route)))))
   (doseq [hash ["#review/private" (str "#review/" id "/-1") (str "#review/" id "/25?name=private") "#other"]]
     (is (nil? (location/parse hash))))
   (let [state {:review-route {:batch-id id :offset 25}}
         user {:id "synthetic" :password-change-required false}]
     (is (= :review (:screen (auth/result-state state :login {:user user :csrf "synthetic"}))))
     (is (nil? (:review-route (auth/result-state state :logout {:user nil})))))
-  (is (not= (:review-route (auth/review-route-state {} {:offset 0}))
-            (:review-route (auth/review-route-state {:review-route-sequence 1} {:offset 0})))))
+  (is (not= (:review-route (auth/route-state {} "#review"))
+            (:review-route (auth/route-state {:route-sequence 1} "#review")))))
 
 (deftest queue-and-rows-use-server-counts-with-no-inferred-search
   (let [open (events/open {} [:review/open {}])

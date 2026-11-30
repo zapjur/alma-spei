@@ -63,11 +63,16 @@
   (set (map #(vector (:worksheet-index %) (:row-number %))
             (batches/query tx ["SELECT d.worksheet_index,d.row_number FROM import_review_decisions d JOIN import_review_events e ON e.batch_id=d.batch_id AND e.worksheet_index=d.worksheet_index AND e.row_number=d.row_number AND e.after_version=d.version WHERE d.batch_id=? AND e.event_type='decision-saved' AND e.after_value->'automation'->>'rule-version' IN (?,?) AND coalesce(e.after_value->'automation'->>'identity-confirmed','false')='false'" id "bank-exact-identity-v1" matching/rule-version]))))
 
-(defn report [tx batch limit offset queue]
+(defn exception-response [value]
+  (select-keys value [:row :reason :candidates :new-profile-candidate :prepared-profiles]))
+
+(defn report [tx batch limit offset queue & [locator]]
   (let [selected-policy (policy tx (:id batch))
         ctx (context tx (:id batch) selected-policy)
         saved (into {} (map (juxt #(vector (:worksheet-index %) (:row-number %)) identity) (repository/all-decisions tx (:id batch))))
         source-by-row (into {} (map (juxt #(vector (:worksheet-index %) (:row-number %)) identity)) (:rows ctx))
+        prepared (group-by #(matching/identity-key (:profile %))
+                           (map decisions/public-proposal (:proposals (repository/proposals tx (:id batch) 50000 0))))
         revision (catalog/version tx)
         rows (mapv (fn [row profile key]
                      (let [decision (get saved [(:worksheet-index row) (:row-number row)])
@@ -86,7 +91,10 @@
                                         archived-match? (map (fn [donor] {:donor donor :reason "Zgodna pełna nazwa i pełny adres."})
                                                              (take 5 (sort-by :id (:candidates plan))))
                                         (and profile (not valid?) (= "valid" (:validation-state row)))
-                                        (suggestions/suggestions (get-in ctx [:index :suggestions]) profile))]
+                                        (suggestions/suggestions (get-in ctx [:index :suggestions]) profile))
+                           prepared-profiles (when (and profile (not valid?) (= "valid" (:validation-state row))
+                                                        (pos? (bigdec (get-in row [:payload :amount]))))
+                                               (get prepared (matching/identity-key profile)))]
                        {:row row :decision decision :resolved valid?
                         :reason (cond
                                   stale-reference? "stale-row-duplicate"
@@ -94,7 +102,8 @@
                                   (and (:complete decision) (not= revision (:accepted-catalog-version decision))) "stale-catalog"
                                   (and decision (not= "unresolved" (:kind decision)) (not (:complete decision))) "payment-ambiguity"
                                   :else (or (:reason plan) "manual-review"))
-                        :new-profile-candidate (boolean (and profile (empty? candidates)
+                        :prepared-profiles (vec (take 5 prepared-profiles))
+                        :new-profile-candidate (boolean (and profile (empty? candidates) (empty? prepared-profiles)
                                                              (or (:profile plan) (= "donor-type" (:reason plan)))))
                         :candidates (mapv (fn [{:keys [donor reason]}]
                                             (assoc (donors/public-donor donor) :match-reason reason))
@@ -106,6 +115,12 @@
                                 (and (= "existing-donor" (:kind decision))
                                      (contains? automatic [(:worksheet-index row) (:row-number row)])))
                               resolved)
+        selected (when (:row locator)
+                   (some (fn [{:keys [row] :as entry}]
+                           (when (and (= (:worksheet locator) (:worksheet-index row))
+                                      (= (:row locator) (:row-number row)))
+                             (exception-response entry)))
+                         exceptions))
         exact? (= queue "exact")
         page (take limit (drop offset (if exact? exact-matches exceptions)))
         totals (reduce (fn [totals item]
@@ -117,21 +132,22 @@
                 :new-payments (count (filter #(= "new" (:disposition (imports/decode-json (get-in % [:decision :financial])))) resolved))
                 :duplicates (count (filter #(or (get-in % [:decision :donation-id])
                                                 (= "same-file" (:disposition (imports/decode-json (get-in % [:decision :financial]))))) resolved)) :exceptions (count exceptions)}]
-    {:batch (imports/public-batch batch) :catalog-version revision :policy selected-policy :counts counts
-     :totals (mapv (fn [[currency amount]] {:currency currency :amount (.toPlainString ^java.math.BigDecimal amount)}) (sort-by key totals))
-     :queue queue :exact-match-count (count exact-matches)
-     :exact-matches (if exact?
-                      (mapv (fn [{:keys [row decision]}]
-                              {:row row :donor (donors/public-donor (get-in ctx [:index :by-id (:donor-id decision)]))})
-                            page)
-                      [])
-     :exceptions (if exact? [] (mapv #(select-keys % [:row :reason :candidates :new-profile-candidate]) page))
-     :limit limit :offset offset :ready (boolean (and (seq rows) (empty? exceptions) (= "review" (:state batch))))}))
+    (cond-> {:batch (imports/public-batch batch) :catalog-version revision :policy selected-policy :counts counts
+             :totals (mapv (fn [[currency amount]] {:currency currency :amount (.toPlainString ^java.math.BigDecimal amount)}) (sort-by key totals))
+             :queue queue :exact-match-count (count exact-matches)
+             :exact-matches (if exact?
+                              (mapv (fn [{:keys [row decision]}]
+                                      {:row row :donor (donors/public-donor (get-in ctx [:index :by-id (:donor-id decision)]))})
+                                    page)
+                              [])
+             :exceptions (if exact? [] (mapv exception-response page))
+             :limit limit :offset offset :ready (boolean (and (seq rows) (empty? exceptions) (= "review" (:state batch))))}
+      (:row locator) (assoc :selected-exception selected))))
 (defn read! [ds token id input]
   (auth/authorize! ds token false false)
   (imports/validate! contract/page-query input)
   (jdbc/with-transaction [tx ds {:isolation :repeatable-read}]
-    (report tx (review/batch! tx id) (get input :limit 25) (get input :offset 0) (get input :queue "exceptions"))))
+    (report tx (review/batch! tx id) (get input :limit 25) (get input :offset 0) (get input :queue "exceptions") (select-keys input [:worksheet :row]))))
 (defn proposal-for! [tx batch actor profile proposals selected-policy]
   (let [key (matching/identity-key profile)]
     (when (empty? (get @proposals key))

@@ -216,7 +216,7 @@
                     [:p (if columns
                           (str "Wiersz " (:row columns) " pliku CSV ma " (:actual columns) " kolumn. Oczekiwana liczba kolumn to " (:expected columns) ". Sprawdź separator.")
                           (get errors error "Nie udało się przeanalizować pliku."))]
-                    (when (= :duplicate error) [:a {:href "#imports/history/0"} "Otwórz historię importów"])])
+                    (when (or (= :duplicate error) (and (= :uncertain error) (not= :uncertain status))) [:a {:href "#imports/history/0"} "Otwórz historię importów"])])
        (cond
          session-error? [:button {:type "button" :on-click refresh-session} "Odśwież sesję"]
          report? [:<>

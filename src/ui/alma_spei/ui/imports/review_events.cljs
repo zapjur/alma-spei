@@ -18,12 +18,20 @@
                  (assoc-in [:review :work] {:batch-id id :rows [] :total 0 :offset offset :limit 25})
                  (assoc-in [:review :search] empty-search)
                  (update :review dissoc :selected :comparison :editor :aux :preview :choice :choosing :stage))]
-    (assoc (request base :work :rows {:batch-id id :offset offset :limit 25}) :review/location {:batch-id id :offset offset})))
+    (cond-> (request base :work :rows {:batch-id id :offset offset :limit 25})
+      (not (get-in db [:review :resolving])) (assoc :review/location {:batch-id id :offset offset}))))
 (defn open [db [_ route]]
   (let [db (assoc db :review initial-state)]
     (if-let [id (:batch-id route)]
-      (let [intent (:reconciliation-intent db) result (batch-load (dissoc db :reconciliation-intent) id (or (:offset route) 0))]
-        (if (= id (:batch-id intent)) (assoc-in result [:db :review :intent] intent) result))
+      (let [intent (:reconciliation-intent db)
+            exception (:exception route)
+            result (batch-load (dissoc db :reconciliation-intent) id (if exception 0 (or (:offset route) 0)))]
+        (cond
+          exception (-> result
+                        (dissoc :review/location)
+                        (update-in [:db :review] assoc :resolving true :find-row exception :exception-offset (:offset route)))
+          (= id (:batch-id intent)) (assoc-in result [:db :review :intent] intent)
+          :else (assoc-in result [:db :review :report-offset] (or (:offset route) 0))))
       (queue-load (dissoc db :reconciliation-intent) 0))))
 (defn close [db _] {:db (-> db (dissoc :review :reconciliation-intent) (assoc :review-sequence (next-id db))) :review/abort nil :decision/abort nil})
 (defn back [db _]
@@ -33,7 +41,11 @@
 (defn reload [db _]
   (cond
     (= :queue (get-in db [:review :mode])) (queue-load db (get-in db [:review :queue :offset] 0))
-    (= :batch (get-in db [:review :mode])) (batch-load db (get-in db [:review :work :batch-id]) (get-in db [:review :work :offset] 0))
+    (= :batch (get-in db [:review :mode]))
+    (let [result (batch-load db (get-in db [:review :work :batch-id]) (get-in db [:review :work :offset] 0))]
+      (if (get-in db [:review :resolving])
+        (assoc-in result [:db :review :find-row] (get-in db [:review :selected]))
+        result))
     :else {:db db}))
 (defn page [db [_ direction]]
   (let [slot (if (= :queue (get-in db [:review :mode])) :queue :work)
@@ -103,16 +115,23 @@
       (let [next-db (:db result) work (get-in next-db [:review :work])
             row (some #(when (= target {:worksheet (:worksheet-index %) :row (:row-number %)}) %) (:rows work))]
         (cond
-          (and target row) (editing/load-editor (-> next-db (assoc-in [:review :selected] target) (update :review dissoc :find-row)))
+          (and target row)
+          (cond-> (editing/load-editor (-> next-db (assoc-in [:review :selected] target) (update :review dissoc :find-row)))
+            (not (get-in db [:review :automation :data]))
+            (assoc :dispatch [:decision/automatic-report (get-in db [:review :exception-offset] 0)]))
           (and target (< (+ (:offset work) (:limit work)) (:total work)))
-          (update (batch-load next-db (:batch-id work) (+ (:offset work) (:limit work))) :db assoc-in [:review :find-row] target)
-          :else (let [base (update next-db :review dissoc :find-row)
-                      result (if (get-in db [:review :resolving]) (editing/load-editor base) {:db base})]
+          (-> (batch-load next-db (:batch-id work) (+ (:offset work) (:limit work)))
+              (dissoc :review/location)
+              (assoc-in [:db :review :find-row] target))
+          :else (let [base (update next-db :review dissoc :find-row)]
                   (cond
-                    (get-in db [:review :resolving]) result
-                    (get-in db [:review :intent]) (-> result (update :db update :review dissoc :intent)
-                                                      (assoc :dispatch [:decision/automatic-run (get-in db [:review :intent :csrf]) (get-in db [:review :intent :policy])]))
-                    :else (assoc result :dispatch [:decision/automatic-report 0]))))) result)))
+                    (and (get-in db [:review :resolving]) (nil? target) (get-in base [:review :selected]))
+                    {:db base :review/open-route {:batch-id (:batch-id work) :offset (get-in db [:review :exception-offset] 0)
+                                                  :exception (get-in base [:review :selected])}}
+                    (get-in db [:review :resolving]) {:db (assoc-in base [:review :work :error] :not-found)}
+                    (get-in db [:review :intent]) {:db (update base :review dissoc :intent)
+                                                   :dispatch [:decision/automatic-run (get-in db [:review :intent :csrf]) (get-in db [:review :intent :policy])]}
+                    :else {:db base :dispatch [:decision/automatic-report (get-in db [:review :report-offset] 0)]})))) result)))
 (defn select-row-fx [db event]
   (let [selected (select-row db event)]
     (if (= selected db) {:db db} (editing/load-editor selected))))
@@ -139,7 +158,8 @@
         next-row (when index (get rows (inc index)))]
     (cond
       (or (editing/dirty? (:review db)) (editing/busy? (:review db))) {:db db}
-      (get-in db [:review :resolving]) {:db (update db :review dissoc :resolving :stage) :dispatch [:decision/automatic-report 0]}
+      (get-in db [:review :resolving])
+      {:db db :review/open-route {:batch-id (:batch-id work) :offset (get-in db [:review :exception-offset] 0)}}
       next-row (select-row-fx db [:review/select-row (:worksheet-index next-row) (:row-number next-row)])
       (< (+ (:offset work) (:limit work)) (:total work)) (page db [:review/page :next])
       :else {:db (assoc-in db [:review :stage] :summary) :dispatch [:decision/preview csrf]})))
@@ -150,18 +170,10 @@
 (rf/reg-event-fx :review/summary (with-db summary))
 (rf/reg-event-db :review/resume (fn [db _] (update db :review dissoc :stage)))
 
-(defn find-row [db [_ worksheet row]]
-  (if (and (get-in db [:review :work :batch-id]) (not (editing/dirty? (:review db))) (not (editing/busy? (:review db))))
-    (let [target {:worksheet worksheet :row row}]
-      (update (batch-load db (get-in db [:review :work :batch-id]) 0) :db update :review assoc :find-row target :resolving true
-              :automation (get-in db [:review :automation])
-              :resolution (some #(when (= target {:worksheet (get-in % [:row :worksheet-index]) :row (get-in % [:row :row-number])}) %) (get-in db [:review :automation :data :exceptions]))))
-    {:db db}))
-(rf/reg-event-fx :review/find-row (with-db find-row))
-
 (rf/reg-event-fx :review/automatic
                  (with-db (fn [db _]
-                            {:db (update db :review dissoc :resolving :stage) :dispatch [:decision/automatic-report 0]})))
+                            {:db db :review/open-route {:batch-id (get-in db [:review :work :batch-id])
+                                                        :offset (get-in db [:review :exception-offset] 0)}})))
 
 (rf/reg-event-fx :review/intent
                  (with-db (fn [db [_ intent]] {:db (assoc db :reconciliation-intent intent) :review/start-route (:batch-id intent)})))

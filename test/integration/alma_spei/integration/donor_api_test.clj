@@ -106,7 +106,7 @@
     (is (= 400 (:status (call :get (str "/api/donors?" query)))))))
 
 (deftest literal-search-filter-sort-and-pagination
-  (let [a (create! profile)
+  (let [a (create! (assoc profile :street "ul. Słoneczna 9"))
         b (create! (assoc profile :name "Synthetic 100%" :entity-type "business"))
         c (create! (assoc profile :name "Synthetic Organization" :entity-type "organization"))
         path "/api/donors"]
@@ -116,6 +116,8 @@
     (is (= [(:id c)] (mapv :id (get-in (call :get (str path "?status=archived")) [:body :donors]))))
     (is (= [(:id b)] (mapv :id (get-in (call :get (str path "?entity-type=business")) [:body :donors]))))
     (is (= [(:id a)] (mapv :id (get-in (call :get (str path "?search=" (codec/url-encode "żółć"))) [:body :donors]))))
+    (doseq [term ["zolc" "sloneczna" "Synthetic City"]]
+      (is (some #(= (:id a) (:id %)) (get-in (call :get (str path "?search=" (codec/url-encode term))) [:body :donors]))))
     (is (= [(:id b)] (mapv :id (get-in (call :get (str path "?search=%25")) [:body :donors]))))
     (is (= 0 (get-in (call :get (str path "?search=" (codec/url-encode "' OR true --"))) [:body :total])))
     (let [asc (get-in (call :get path) [:body :donors])

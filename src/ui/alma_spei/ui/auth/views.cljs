@@ -1,30 +1,37 @@
 (ns alma-spei.ui.auth.views
   (:require [alma-spei.common.contracts.auth :as contract]
             [alma-spei.ui.donors.views :as donors]
+            [alma-spei.ui.donors.location :as donor-location]
+            [alma-spei.ui.donors.detail-events :as donor-detail]
             [alma-spei.ui.imports.views :as imports]
             [alma-spei.ui.imports.review-views :as review]
             [alma-spei.ui.imports.execution-views :as execution]
             [alma-spei.ui.imports.execution-location :as execution-location]
             [alma-spei.ui.imports.navigation :as navigation]
             [re-frame.core :as rf]
+            [re-frame.db :as rf-db]
             [alma-spei.ui.imports.review-location :as review-location]
             [reagent.core :as r]))
 
 (defn result-state [state action result]
   (let [own-account? (= (get-in state [:user :id]) (get-in result [:user :id]))
         auth-action? (#{:session :login :password :logout} action)
-        state (cond-> (assoc state :busy false :error nil :temporary-password nil)
+        state (cond-> (assoc state :busy false :error (when (and (= action :session) (nil? (:user result))) (:error state)) :temporary-password nil :temporary-account nil :notice nil)
                 (contains? result :csrf) (assoc :csrf (:csrf result))
                 auth-action? (assoc :user (:user result))
                 (and own-account? (= action :edit)) (assoc :user (:user result))
                 (and own-account? (= action :reset)) (assoc :user nil :users nil :screen :home)
                 (= action :accounts) (assoc :users (:users result))
-                (:temporary-password result) (assoc :temporary-password (:temporary-password result))
+                (:temporary-password result) (assoc :temporary-password (:temporary-password result) :temporary-account (get-in result [:user :username]))
                 (#{:login :password :logout} action) (assoc :screen :home :users nil)
-                (= action :logout) (assoc :review-route nil :execution-route nil))
+                (= action :password) (assoc :notice "Hasło zostało zmienione.")
+                (= action :edit) (assoc :notice (str "Zapisano zmiany konta " (get-in result [:user :username]) "."))
+                (= action :logout) (assoc :review-route nil :execution-route nil :donor-route nil :accepted-hash ""))
         state (cond-> state
                 (and (#{:session :login :password} action) (:review-route state) (:user state)
                      (not (get-in state [:user :password-change-required]))) (assoc :screen :review)
+                (and (#{:session :login :password} action) (:donor-route state) (:user state)
+                     (not (get-in state [:user :password-change-required]))) (assoc :screen :donors)
                 (and (#{:session :login :password} action) (:execution-route state) (:user state)
                      (not (get-in state [:user :password-change-required]))) (assoc :screen :execution))]
     (if (and (:users state) (#{:create :edit :reset} action))
@@ -36,22 +43,47 @@
                     (conj (vec users) changed)))))
       state)))
 
+(def session-ended "Sesja została zakończona. Zaloguj się ponownie.")
+(declare purge-workspace!)
+
+(defn end-session! [state]
+  (let [csrf (:csrf @state)]
+    (reset! state {:user nil :csrf csrf :busy false :screen :home :accepted-hash "" :error session-ended})
+    (.replaceState js/history nil "" (str (.-pathname js/location) (.-search js/location)))
+    (purge-workspace!)))
+
 (defn request! [state action path method input]
-  (swap! state assoc :busy true :error nil :temporary-password nil)
-  (-> (js/fetch path
-                (clj->js (cond-> {:method method :credentials "same-origin"
-                                  :headers {"Content-Type" "application/json"
-                                            "X-CSRF-Token" (:csrf @state)}}
-                           input (assoc :body (js/JSON.stringify (clj->js input))))))
-      (.then (fn [response]
-               (-> (.json response)
-                   (.then (fn [body]
-                            (let [result (js->clj body :keywordize-keys true)]
-                              (if (.-ok response)
-                                (swap! state result-state action result)
-                                (swap! state assoc :busy false :error (:message result)
-                                       :user (if (= 401 (.-status response)) nil (:user @state))))))))))
-      (.catch (fn [_] (swap! state assoc :busy false :error "Nie udało się połączyć z serwerem. Spróbuj ponownie.")))))
+  (let [request (js-obj)]
+    (swap! state assoc :request request :busy true :error (when (= action :session) (:error @state))
+           :notice nil :temporary-password nil :temporary-account nil)
+    (-> (js/fetch path
+                  (clj->js (cond-> {:method method :credentials "same-origin"
+                                    :headers {"Content-Type" "application/json"
+                                              "X-CSRF-Token" (:csrf @state)}}
+                             input (assoc :body (js/JSON.stringify (clj->js input))))))
+        (.then (fn [response]
+                 (.then (.json response)
+                        (fn [body] [(.-ok response) (.-status response) (js->clj body :keywordize-keys true)]))))
+        (.then (fn [[ok? status result]]
+                 (when (identical? request (:request @state))
+                   (cond
+                     (and (:user @state)
+                          (or (= 401 status)
+                              (and ok? (= :session action) (nil? (:user result)))
+                              (and ok? (= :reset action) (= (get-in @state [:user :id]) (get-in result [:user :id])))))
+                     (do (end-session! state) (swap! state assoc :csrf (or (:csrf result) (:csrf @state))))
+
+                     ok? (do (swap! state result-state action result)
+                             (when (and (= action :password) (= :home (:screen @state)) (= "#password" (.-hash js/location)))
+                               (.replaceState js/history nil "" "#start")
+                               (swap! state assoc :accepted-hash "#start"))
+                             (when (and (= action :session) (= :accounts (:screen @state)) (get-in @state [:user :administrator]))
+                               (request! state :accounts "/api/accounts" "GET" nil)))
+
+                     :else (swap! state assoc :busy false :error (:message result))))))
+        (.catch (fn [_]
+                  (when (identical? request (:request @state))
+                    (swap! state assoc :busy false :error "Nie udało się połączyć z serwerem. Spróbuj ponownie.")))))))
 
 (defn field [label name type & [attrs]]
   [:label label [:input (merge {:name name :type type :required true} attrs)]])
@@ -68,7 +100,10 @@
 
 (defn login-form [state]
   [:form {:on-submit (fn [event]
-                       (let [data (values event)]
+                       (let [form (.-currentTarget event)
+                             _ (.preventDefault event)
+                             data (js/FormData. form)]
+                         (set! (.-value (.namedItem (.-elements form) "password")) "")
                          (request! state :login "/api/auth/login" "POST"
                                    {:username (.get data "username") :password (.get data "password")})))}
    [:h2 "Logowanie"]
@@ -104,11 +139,11 @@
                                       :active (= "on" (.get data "active"))
                                       :administrator (= "on" (.get data "administrator"))}))))}
    [:h3 (:username user)]
-   [field "Nazwa wyświetlana" "display-name" "text" {:default-value (:display-name user) :max-length 120}]
-   [:label [:input {:type "checkbox" :name "active" :default-checked (:active user)}] "Konto aktywne"]
-   [:label [:input {:type "checkbox" :name "administrator" :default-checked (:administrator user)}] "Zarządzanie kontami"]
-   [:button {:disabled (:busy @state)} "Zapisz"]
-   [:button {:type "button" :disabled (:busy @state)
+   [field "Nazwa wyświetlana" "display-name" "text" {:default-value (:display-name user) :max-length 120 :aria-label (str "Nazwa wyświetlana konta " (:username user))}]
+   [:label [:input {:type "checkbox" :name "active" :default-checked (:active user) :aria-label (str "Konto aktywne: " (:username user))}] "Konto aktywne"]
+   [:label [:input {:type "checkbox" :name "administrator" :default-checked (:administrator user) :aria-label (str "Może zarządzać kontami (administrator): " (:username user))}] "Może zarządzać kontami (administrator)"]
+   [:button {:disabled (:busy @state) :aria-label (str "Zapisz konto " (:username user))} "Zapisz"]
+   [:button {:type "button" :disabled (:busy @state) :aria-label (str "Resetuj hasło konta " (:username user))
              :on-click #(when (js/confirm "Zresetować hasło? Wszystkie sesje tego użytkownika zostaną zakończone.")
                           (request! state :reset (str "/api/accounts/" (:id user) "/reset-password") "POST" {}))}
     "Resetuj hasło"]])
@@ -116,6 +151,12 @@
 (defn accounts [state]
   [:section
    [:h2 "Zarządzanie kontami"]
+   (when-let [password (:temporary-password @state)]
+     [:aside {:class "temporary-credential" :role "status"}
+      [:h3 (str "Hasło tymczasowe dla konta " (:temporary-account @state))]
+      [:p "Przekaż je bezpiecznie. Po zamknięciu nie będzie można go ponownie wyświetlić."]
+      [:output password]
+      [:button {:type "button" :on-click #(swap! state dissoc :temporary-password :temporary-account)} "Zamknij hasło"]])
    [:button {:disabled (:busy @state)
              :on-click #(request! state :accounts "/api/accounts" "GET" nil)} "Odśwież listę kont"]
    [:form {:on-submit (fn [event]
@@ -126,49 +167,69 @@
     [:h3 "Nowe konto"]
     [field "Nazwa użytkownika (niezmienna)" "username" "text" {:min-length 3 :max-length 64 :pattern "[A-Za-z0-9._-]{3,64}"}]
     [field "Nazwa wyświetlana" "display-name" "text" {:max-length 120}]
-    [:label [:input {:name "administrator" :type "checkbox"}] "Zarządzanie kontami"]
+    [:label [:input {:name "administrator" :type "checkbox"}] "Może zarządzać kontami (administrator)"]
     [:button {:disabled (:busy @state)} "Utwórz konto"]]
    (for [user (:users @state)] ^{:key (:id user)} [edit-form state user])])
 
+(defn can-navigate? []
+  (let [card (get-in @rf-db/app-db [:donors :detail])]
+    (and (not= :saving (:save-status card))
+         (navigation/allow-leave!)
+         (or (not (donor-detail/dirty? card))
+             (js/confirm "Opuścić kartę darczyńcy i odrzucić niezapisane zmiany?")))))
+
+(defn route-state [state hash]
+  (let [revision (inc (get state :route-sequence 0))
+        review (review-location/parse hash)
+        execution (execution-location/parse hash)
+        donor (donor-location/parse hash)
+        section (get {"#new-import" :imports "#accounts" :accounts "#password" :password} hash)]
+    (assoc state :accepted-hash hash :route-sequence revision :temporary-password nil :temporary-account nil :notice nil
+           :screen (cond execution :execution review :review donor :donors section section :else :home)
+           :review-route (when review (assoc review :revision revision))
+           :execution-route (when execution (assoc execution :revision revision))
+           :donor-route donor)))
+
+(defn accept-route! [state hash]
+  (swap! state route-state hash))
+
 (defn navigate! [state screen]
-  (when (navigation/allow-leave!)
-    (.replaceState js/history nil "" (str (.-pathname js/location) (.-search js/location)))
-    (swap! state assoc :screen screen :temporary-password nil :review-route nil :execution-route nil)))
-(defn open-import! [state]
-  (let [already-open? (= :imports (:screen @state))]
-    (when (and (navigate! state :imports) already-open?)
-      (rf/dispatch [:imports/reset]))))
+  (when (can-navigate?)
+    (let [hash (get {:home "#start" :donors "#donors" :imports "#new-import" :accounts "#accounts"
+                     :password "#password" :review "#review" :execution "#imports/history/0"} screen)]
+      (when (not= hash (.-hash js/location))
+        (.pushState js/history nil "" hash))
+      (accept-route! state hash)
+      (case screen
+        :donors (swap! state update :donor-route assoc :reset? true :revision (:route-sequence @state))
+        :imports (rf/dispatch-sync [:imports/open])
+        nil)
+      true)))
 
-(defn review-route-state [state route]
-  (let [revision (inc (get state :review-route-sequence 0))]
-    (assoc state :screen :review :temporary-password nil :execution-route nil :review-route-sequence revision
-           :review-route (assoc route :revision revision))))
-(defn open-review! [state]
-  (when (navigation/allow-leave!)
-    (review-location/write! {:offset 0})
-    (swap! state review-route-state {:offset 0})))
+(defn open-review! [state] (navigate! state :review))
+(defn open-history! [state] (navigate! state :execution))
 
-(defn execution-route-state [state route]
-  (let [revision (inc (get state :execution-route-sequence 0))]
-    (assoc state :screen :execution :temporary-password nil :review-route nil :execution-route-sequence revision :execution-route (assoc route :revision revision))))
-(defn restore-route! [state]
-  (let [current @(rf/subscribe [:execution/state]) review @(rf/subscribe [:review/state])]
-    (cond
-      (= :execution (:screen @state)) (execution-location/write! (or (:route current) (:execution-route @state)))
-      (= :review (:screen @state)) (review-location/write! (if-let [work (:work review)] (select-keys work [:batch-id :offset]) {:offset 0}))
-      :else (.replaceState js/history nil "" (str (.-pathname js/location) (.-search js/location))))))
-(defn hash-route! [state]
-  (if (navigation/allow-leave!)
-    (if-let [route (execution-location/parse (.-hash js/location))]
-      (swap! state execution-route-state route)
-      (if-let [route (review-location/parse (.-hash js/location))]
-        (swap! state review-route-state route)
-        (swap! state assoc :screen :home :review-route nil :execution-route nil)))
-    (restore-route! state)))
-(defn open-history! [_state]
-  (when (navigation/allow-leave!) (set! (.-hash js/location) "#imports/history/0")))
-(defn purge-imports! []
-  (rf/dispatch-sync [:execution/close]) (rf/dispatch-sync [:review/close]) (rf/dispatch-sync [:imports/close]))
+(defn hash-route! [state event]
+  (let [hash (.-hash js/location)
+        previous (.-hash (js/URL. (.-oldURL event)))]
+    (when (not= hash (:accepted-hash @state))
+      (if (can-navigate?)
+        (do (accept-route! state hash)
+            (when (and (= :accounts (:screen @state)) (get-in @state [:user :administrator]))
+              (request! state :accounts "/api/accounts" "GET" nil)))
+        (do (swap! state assoc :accepted-hash previous)
+            (set! (.-hash js/location) previous))))))
+
+(defn purge-workspace! []
+  (rf/dispatch-sync [:execution/close])
+  (rf/dispatch-sync [:review/close])
+  (rf/dispatch-sync [:imports/close])
+  (rf/dispatch-sync [:donors/close]))
+
+(defn lost-session? [db]
+  (some #{:unauthenticated} [(get-in db [:donors :error]) (get-in db [:review :error])
+                             (get-in db [:imports :error]) (get-in db [:execution :session-error])]))
+
 (defn nav-item [label active? disabled? action]
   [:button {:type "button" :class (str "sidebar-link" (when active? " is-active"))
             :aria-current (when active? "page") :disabled disabled? :on-click action} label])
@@ -206,7 +267,8 @@
      [:li [:strong "Zatwierdź zmiany"] [:span "Najpierw zobaczysz pełne podsumowanie."]]]]])
 
 (defn sidebar [state user screen disabled? busy]
-  (r/with-let [expanded? (r/atom false)]
+  (r/with-let [expanded? (r/atom false)
+               choose (fn [action] (when (action) (reset! expanded? false)))]
     [:aside {:class "app-sidebar" :aria-label "Panel aplikacji"}
      [:div {:class "brand"} [:span {:class "brand-mark" :aria-hidden true} "a"]
       [:div [:h1 "Alma Spei"] [:span "Baza darczyńców"]]]
@@ -216,32 +278,38 @@
       [:nav {:class "sidebar-nav" :aria-label "Nawigacja główna"}
        (when-not (:password-change-required user)
          [:<>
-          [nav-item "Start" (= screen :home) disabled? #(navigate! state :home)]
-          [nav-item "Darczyńcy" (= screen :donors) disabled? #(navigate! state :donors)]
+          [nav-item "Start" (= screen :home) disabled? #(choose (fn [] (navigate! state :home)))]
+          [nav-item "Darczyńcy" (= screen :donors) disabled? #(choose (fn [] (navigate! state :donors)))]
           [:p {:class "nav-group-label"} "IMPORTY"]
-          [nav-item "Nowy import" (= screen :imports) disabled? #(open-import! state)]
-          [nav-item "Do weryfikacji" (= screen :review) disabled? #(open-review! state)]
-          [nav-item "Historia importów" (= screen :execution) disabled? #(open-history! state)]
+          [nav-item "Nowy import" (= screen :imports) disabled? #(choose (fn [] (navigate! state :imports)))]
+          [nav-item "Do weryfikacji" (= screen :review) disabled? #(choose (fn [] (open-review! state)))]
+          [nav-item "Historia importów" (= screen :execution) disabled? #(choose (fn [] (open-history! state)))]
           [:p {:class "nav-group-label"} "USTAWIENIA"]
-          [nav-item "Zmień hasło" (= screen :password) disabled? #(navigate! state :password)]
+          [nav-item "Zmień hasło" (= screen :password) disabled? #(choose (fn [] (navigate! state :password)))]
           (when (:administrator user)
             [nav-item "Konta użytkowników" (= screen :accounts) disabled?
-             #(when (navigate! state :accounts) (request! state :accounts "/api/accounts" "GET" nil))])])]
+             #(choose (fn [] (when (navigate! state :accounts) (request! state :accounts "/api/accounts" "GET" nil) true)))])])]
       [:div {:class "sidebar-account"}
        [:p {:class "field-help"} "Wersja testowa · dane fikcyjne"]
        [:span {:class "account-label"} "Zalogowano jako"] [:strong (:display-name user)]
        [:button {:type "button" :class "button-quiet" :disabled busy
-                 :on-click #(do (purge-imports!) (.replaceState js/history nil "" (str (.-pathname js/location) (.-search js/location)))
+                 :on-click #(do (purge-workspace!) (.replaceState js/history nil "" (str (.-pathname js/location) (.-search js/location)))
                                 (request! state :logout "/api/auth/logout" "POST" {}))} "Wyloguj się"]]]]))
 
 (defn panel []
-  (r/with-let [route (review-location/parse (.-hash js/location))
-               execution-route (execution-location/parse (.-hash js/location))
-               state (r/atom {:busy true :screen (cond execution-route :execution route :review :else :home) :review-route route :execution-route execution-route})
-               hash-handler (fn [_] (hash-route! state))
+  (r/with-let [state (r/atom (route-state {:busy true} (.-hash js/location)))
+               watch-key (gensym)
+               _ (add-watch rf-db/app-db watch-key
+                            (fn [_ _ _ db]
+                              (when (and (:user @state) (lost-session? db))
+                                (js/setTimeout #(when (and (:user @state) (lost-session? @rf-db/app-db))
+                                                  (end-session! state)
+                                                  (request! state :session "/api/auth/session" "GET" nil))
+                                               0))))
+               hash-handler (fn [event] (hash-route! state event))
                _ (.addEventListener js/window "hashchange" hash-handler)
                _ (request! state :session "/api/auth/session" "GET" nil)]
-    (let [{:keys [user csrf screen busy error temporary-password]} @state
+    (let [{:keys [user csrf screen busy error notice]} @state
           disabled? (or busy (navigation/operation?))]
       [:div {:class (if user "workspace" "signin-shell")}
        (when user [sidebar state user screen disabled? busy])
@@ -251,11 +319,7 @@
            [:div [:h1 "Alma Spei"] [:span "Baza darczyńców"]]])
         (when error [:p {:role "alert" :class "notice notice-error"} error])
         (when busy [:p {:role "status"} "Proszę czekać…"])
-        (when temporary-password
-          [:aside {:role "status"}
-           [:p "Hasło tymczasowe — przekaż je bezpiecznie. Po zamknięciu nie będzie można go ponownie wyświetlić."]
-           [:output temporary-password]
-           [:button {:on-click #(swap! state assoc :temporary-password nil)} "Zamknij hasło"]])
+        (when notice [:p {:role "status"} notice])
         (cond
           (nil? csrf) [:button {:disabled busy :on-click #(request! state :session "/api/auth/session" "GET" nil)} "Ponów połączenie"]
           (nil? user) [login-form state]
@@ -264,6 +328,6 @@
           (= screen :execution) [execution/panel #(request! state :session "/api/auth/session" "GET" nil) csrf (:execution-route @state)]
           (= screen :review) [review/panel #(request! state :session "/api/auth/session" "GET" nil) (:review-route @state) csrf]
           (= screen :imports) [imports/panel #(request! state :session "/api/auth/session" "GET" nil) csrf]
-          (= screen :donors) [donors/panel #(request! state :session "/api/auth/session" "GET" nil) csrf]
+          (= screen :donors) [donors/panel #(request! state :session "/api/auth/session" "GET" nil) csrf (:donor-route @state)]
           :else [home state disabled?])]])
-    (finally (.removeEventListener js/window "hashchange" hash-handler) (reset! state {}))))
+    (finally (remove-watch rf-db/app-db watch-key) (.removeEventListener js/window "hashchange" hash-handler) (reset! state {}))))

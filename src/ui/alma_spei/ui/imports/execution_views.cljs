@@ -23,14 +23,15 @@
 (defn loading [slot] (when (= :loading (:status slot)) [:p {:role "status"} "Pobieranie danych…"]))
 (defn link [route text] [:a {:href (location/fragment route) :class "review-open"} text])
 (defn page-controls [state slot route-mode]
-  (when-let [{:keys [limit offset total]} (get-in state [slot :data])]
+  (when-let [{:keys [limit offset total]} (not-empty (select-keys (get-in state [slot :data]) [:limit :offset :total]))]
     (let [route (:route state) disabled? (or (events/busy? state) (= :loading (get-in state [slot :status])))
           page (fn [value] (if route-mode (set! (.-hash js/location) (location/fragment (assoc route :mode route-mode :offset value)))
                                (rf/dispatch [:execution/refresh slot value])))]
-      [:nav {:class "import-pagination" :aria-label (get {:history "Strony historii" :preview-items "Strony planowanych zmian" :applied "Strony zapisanych zmian" :eligibility "Strony powodów wstrzymania"} slot)}
-       [:button {:type "button" :disabled (or disabled? (zero? offset)) :on-click #(page (max 0 (- offset limit)))} "Poprzednia strona"]
-       [:span (str "Pozycje: " (if (zero? total) 0 (inc offset)) "–" (min total (+ offset limit)) " z " total)]
-       [:button {:type "button" :disabled (or disabled? (>= (+ offset limit) total) (> (+ offset limit) 99999)) :on-click #(page (+ offset limit))} "Następna strona"]])))
+      (when (or (pos? offset) (> total limit))
+        [:nav {:class "import-pagination" :aria-label (get {:history "Strony historii" :preview-items "Strony planowanych zmian" :applied "Strony zapisanych zmian" :eligibility "Strony powodów wstrzymania"} slot)}
+         [:button {:type "button" :disabled (or disabled? (zero? offset)) :on-click #(page (max 0 (- offset limit)))} "Poprzednia strona"]
+         [:span (str "Pozycje: " (if (zero? total) 0 (inc offset)) "–" (min total (+ offset limit)) " z " total)]
+         [:button {:type "button" :disabled (or disabled? (>= (+ offset limit) total) (> (+ offset limit) 99999)) :on-click #(page (+ offset limit))} "Następna strona"]]))))
 (defn batch-context [batch uploader]
   [:dl {:class "import-summary"}
    (for [[label value] [["Plik" (:original-filename batch)] ["Źródło" (get sources (:source-type batch))] ["Próba" (:attempt-number batch)]
@@ -149,6 +150,13 @@
      [decisions/preview-item {:ordinal (:ordinal item) :kind (:kind item) :worksheet-index (:worksheet-index item) :row-number (:row-number item) :payload payload} batch true]
      (when (:reversed item) [:p "Wpłata wycofana z aktywnej historii; oryginalny zapis zachowano."])
      (when (and undone? (= "new-donor" (:kind item))) [:p "Profil utworzony przez ten import został zarchiwizowany przy cofnięciu."])]))
+(def failure-reasons
+  {"parse-failed" "Nie udało się odczytać zawartości pliku."
+   "unsupported-format" "Ten format lub funkcja pliku nie jest obsługiwana."
+   "invalid-structure" "Plik ma nieprawidłowy układ danych."
+   "resource-limit" "Plik lub jego zawartość przekracza limit importu."
+   "processing-interrupted" "Przetwarzanie pliku zostało przerwane."})
+
 (defn outcome-panel [state csrf]
   (let [outcome (:outcome state) data (:data outcome) batch (:batch data) commit (:commit data) undo (:undo data) eligibility (:eligibility state)]
     [:section [:h2 {:tab-index -1 :ref uploads/focus-heading} "Wynik importu"]
@@ -160,6 +168,8 @@
          [:p (:original-filename batch)]]
         [:details {:class "review-secondary"} [:summary "Szczegóły pliku i przebiegu"] [batch-context batch (:uploaded-by-name data)]]
         [:button {:type "button" :disabled (events/busy? state) :on-click #(rf/dispatch [:execution/check])} "Odśwież wynik"]
+        (when (= "failed" (:state batch))
+          [:p {:role "status"} (get failure-reasons (:failure-code batch) "Nie udało się przeanalizować pliku.")])
         (when (= "review" (:state batch)) [:a {:href (str "#review/" (:id batch) "/0") :class "button-primary"} "Kontynuuj sprawdzanie przelewów"])
         (when commit
           [:section [:h3 "Zapisane zatwierdzenie"]
@@ -179,15 +189,16 @@
            [loading (:applied state)]
            (for [item (get-in state [:applied :data :items])] ^{:key (:ordinal item)} [applied-item item batch (some? undo)])
            [page-controls state :applied :batch]])
-        [:section [:h3 "Możliwość cofnięcia"]
-         [:p "Można cofnąć tylko najnowszy zatwierdzony import. Cofnięcie nie udostępnia starszych importów do dalszego cofania."]
-         [:button {:type "button" :disabled (events/busy? state) :on-click #(rf/dispatch [:execution/refresh :eligibility 0])} "Sprawdź możliwość cofnięcia"]
-         [error-panel eligibility #(rf/dispatch [:execution/refresh :eligibility 0])] [loading eligibility]
-         (for [blocker (get-in eligibility [:data :blockers])]
-           ^{:key (str (:code blocker) (:entity-id blocker))} [:p {:role "status"} (get contract/conflict-messages (:code blocker) "Sprawdź powiązania importu.")])
-         [page-controls state :eligibility nil]
-         [:button {:id "execution-open-undo" :type "button" :disabled (or (not (true? (get-in eligibility [:data :eligible]))) (events/busy? state) (events/unresolved? state))
-                   :on-click #(rf/dispatch [:execution/open-undo])} "Cofnij ostatni import"]]])
+        (when (and commit (not undo))
+          [:section [:h3 "Możliwość cofnięcia"]
+           [:p "Można cofnąć tylko najnowszy zatwierdzony import. Cofnięcie nie udostępnia starszych importów do dalszego cofania."]
+           [:button {:type "button" :disabled (events/busy? state) :on-click #(rf/dispatch [:execution/refresh :eligibility 0])} "Sprawdź możliwość cofnięcia"]
+           [error-panel eligibility #(rf/dispatch [:execution/refresh :eligibility 0])] [loading eligibility]
+           (for [blocker (get-in eligibility [:data :blockers])]
+             ^{:key (str (:code blocker) (:entity-id blocker))} [:p {:role "status"} (get contract/conflict-messages (:code blocker) "Sprawdź powiązania importu.")])
+           [page-controls state :eligibility nil]
+           [:button {:id "execution-open-undo" :type "button" :disabled (or (not (true? (get-in eligibility [:data :eligible]))) (events/busy? state) (events/unresolved? state))
+                     :on-click #(rf/dispatch [:execution/open-undo])} "Cofnij ostatni import"]])])
      [action-status state csrf]
      (when (:modal state) [undo-dialog state csrf])]))
 (defn reimport-panel [state refresh-session csrf]

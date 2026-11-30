@@ -56,3 +56,5 @@
 (rf/reg-fx :review/location location/write!)
 
 (rf/reg-fx :review/start-route (fn [batch-id] (set! (.-hash js/location) (str "#review/" batch-id "/0"))))
+
+(rf/reg-fx :review/open-route location/open!)
