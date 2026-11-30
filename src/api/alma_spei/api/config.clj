@@ -7,6 +7,7 @@
 (def schema
   [:map
    [:environment [:enum :development :test]]
+   [:ui-watch {:optional true} :boolean]
    [:synthetic-imports {:optional true} :boolean]
    [:http [:map [:host :string] [:port [:int {:min 1 :max 65535}]]]]
    [:database [:map [:host :string] [:port [:int {:min 1 :max 65535}]]
@@ -47,6 +48,10 @@
                    (get env "ALMA_ENV") (assoc :environment (keyword (get env "ALMA_ENV"))))
           _ (when-not (contains? #{nil "true" "false"} (get env "ALMA_SYNTHETIC_IMPORTS")) (throw (ex-info "Invalid synthetic mode configuration" {})))
           config (cond-> config (contains? env "ALMA_SYNTHETIC_IMPORTS") (assoc :synthetic-imports (= "true" (get env "ALMA_SYNTHETIC_IMPORTS"))))
+          watch-setting (get env "ALMA_UI_WATCH")
+          _ (when-not (contains? #{nil "true" "false"} watch-setting)
+              (throw (ex-info "Invalid UI watch configuration" {})))
+          config (cond-> config (some? watch-setting) (assoc :ui-watch (= "true" watch-setting)))
           secret (if secret-file
                    (try (str/trim-newline (read-secret secret-file))
                         (catch Exception _ (throw (ex-info "Cannot read database secret file" {}))))
@@ -54,6 +59,8 @@
           config (assoc-in config [:database :password] secret)]
       (when-not (m/validate schema config)
         (throw (ex-info "Missing or invalid application configuration" {})))
+      (when (and (:ui-watch config) (not= :development (:environment config)))
+        (throw (ex-info "UI watch requires the development environment" {})))
       (when-not (#{"127.0.0.1" "localhost" "::1"} (get-in config [:http :host]))
         (throw (ex-info "Foundation HTTP listener must use loopback" {})))
       config)))
@@ -71,5 +78,5 @@
            _ (when (contains? resolved :auth) (throw (ex-info "Authentication uses explicit local defaults and a protected secret file" {})))
            host (get-in resolved [:http :host])
            origin (str "http://" (if (= host "::1") "[::1]" host) ":" (get-in resolved [:http :port]))]
-       (assoc resolved :auth {:csrf-secret secret :origin origin :secure-cookie false :environment (:environment resolved) :synthetic-imports (true? (:synthetic-imports resolved))}))
+       (assoc resolved :auth {:csrf-secret secret :origin origin :secure-cookie false :environment (:environment resolved) :ui-watch (true? (:ui-watch resolved)) :synthetic-imports (true? (:synthetic-imports resolved))}))
      (catch Exception _ (throw (ex-info "Cannot load application configuration; check required settings" {}))))))

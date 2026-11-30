@@ -124,14 +124,18 @@
        [:<>
         (when-let [candidates (seq (get-in state [:resolution :candidates]))]
           [:div {:class "review-candidates"}
-           [:p "Możliwe profile — porównaj dane i wybierz właściwy:"]
+           [:p (if (some :is-active candidates)
+                 "Możliwe profile — porównaj dane i wybierz właściwy:"
+                 "Sprawdź dane archiwalne przed utworzeniem nowego profilu.")]
            (for [candidate candidates]
              ^{:key (:id candidate)} [:article {:class "review-proposal"}
                                       [:strong (:name candidate)] [:p (:street candidate) ", " (:postal-code candidate) " " (:city candidate)]
                                       [:p (:match-reason candidate)]
-                                      [:button {:type "button" :disabled (or (not (:is-active candidate)) (not (editing/editable? editor)))
-                                                :on-click #(when (decisions/allow-leave!)
-                                                             (rf/dispatch [:decision/target "existing-donor" (:id candidate) (:version candidate)]))} "To ten darczyńca"]])])
+                                      (if (:is-active candidate)
+                                        [:button {:type "button" :disabled (not (editing/editable? editor))
+                                                  :on-click #(when (decisions/allow-leave!)
+                                                               (rf/dispatch [:decision/target "existing-donor" (:id candidate) (:version candidate)]))} "To ten darczyńca"]
+                                        [:p "Archiwalny — przypisanie wpłaty wymaga aktywnego profilu."])])])
         (when (get-in state [:resolution :new-profile-candidate])
           [:p "Brak podobnych aktywnych profili. Sprawdź, czy dodać nowego darczyńcę."])
         [:p "Sprawdź nadawcę z pliku po lewej. Wybierz osobę lub organizację z bazy albo przygotuj nowy profil."]

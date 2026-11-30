@@ -13,6 +13,7 @@
 (def errors {:validation "Sprawdź wymagane pola i format waluty."
              :conflict "Dane zmieniły się lub wskazane powiązanie wymaga ponownej weryfikacji. Szkic pozostaje na ekranie. Wczytaj aktualną decyzję."
              :uncertain "Nie potwierdzono wyniku zapisu. Nie ponawiamy go automatycznie. Wczytaj decyzję lub historię, aby sprawdzić stan."
+             :invalid-duplicate "Podaj numer innego wiersza z tego pliku."
              :not-found "Nie znaleziono wskazanego profilu, propozycji lub wpłaty. Wczytaj aktualne dane."
              :blocked "Podgląd wymaga uzupełnienia lub odświeżenia decyzji. Sprawdź listę braków."
              :invalid-response "Nie udało się odczytać danych weryfikacji."
@@ -69,6 +70,26 @@
                          :on-change #(rf/dispatch [:decision/proposal-check :checked-proposals (.. % -target -checked)])}]
          " Sprawdzono nowych darczyńców przygotowanych w tym imporcie; ta osoba lub organizacja nie została dodana drugi raz."]])
      [:button {:type "submit" :disabled (not (events/proposal-saveable? state))} "Zapisz i wybierz darczyńcę"]]))
+(defn duplicate-picker [state]
+  (let [candidate (:duplicate-candidate state)
+        reference (get-in state [:editor :draft :financial :duplicate-of])]
+    [:div
+     [:p "Najpierw zapisz zachowywany wiersz jako nową wpłatę. Następnie podaj jego numer i uzasadnij oznaczenie duplikatu."]
+     [:label {:for "decision-duplicate-row"} "Numer zachowywanego wiersza"]
+     [:input {:id "decision-duplicate-row" :input-mode "numeric" :max-length 7}]
+     [:button {:type "button" :disabled (= :loading (:status candidate))
+               :on-click #(rf/dispatch [:decision/duplicate-lookup (.-value (.getElementById js/document "decision-duplicate-row"))])}
+      "Sprawdź wiersz"]
+     [error-text candidate]
+     (when (= :ready (:status candidate))
+       (if (events/eligible-candidate? state)
+         [:div
+          [:p (str "Wiersz " (get-in candidate [:data :row :row-number]) " · "
+                   (get-in candidate [:data :decision :target-label]))]
+          [:button {:type "button" :on-click #(rf/dispatch [:decision/choose-duplicate])} "Zachowaj ten wiersz"]]
+         [:p {:role "status"} "Ten wiersz nie odpowiada wpłacie albo nie został zapisany jako nowa wpłata."]))
+     (when reference [:p {:role "status"} (str "Zachowywany wiersz: " (:row reference))])]))
+
 (defn financial-form [state]
   (let [editor (:editor state) draft (:draft editor) financial (:financial draft) disabled? (not (events/editable? editor))
         payments (get-in state [:aux :payments])]
@@ -88,8 +109,10 @@
                 :on-change #(rf/dispatch [:decision/field [:financial :disposition] (.. % -target -value)])}
        [:option {:value "unresolved"} "Jeszcze nie rozstrzygnięto"]
        [:option {:value "new"} "Nowa, odrębna wpłata"]
+       [:option {:value "same-file"} "Duplikat innego wiersza z tego pliku"]
        (when (= "existing-donor" (:kind draft)) [:option {:value "existing"} "Wpłata jest już ujęta w bazie"])]]
-     (when (= "existing-donor" (:kind draft))
+     (when (= "same-file" (:disposition financial)) [duplicate-picker state])
+     (when (and (= "existing-donor" (:kind draft)) (not= "same-file" (:disposition financial)))
        [:div
         [:button {:type "button" :on-click #(rf/dispatch [:decision/aux :payments 0])} "Sprawdź istniejące wpłaty"]
         [error-text payments]
@@ -122,6 +145,7 @@
       (str/blank? (:evidence financial)) (conj "Opisz, jak sprawdzono walutę i wcześniejsze ujęcie wpłaty.")
       (= "unresolved" (:disposition financial)) (conj "Wybierz, czy dodać wpłatę, czy wskazać już zapisaną.")
       (and (= "existing" (:disposition financial)) (nil? (:donation-id draft))) (conj "Wskaż konkretną wpłatę z bazy.")
+      (and (= "same-file" (:disposition financial)) (nil? (:duplicate-of financial))) (conj "Wskaż zachowywany wiersz z tego pliku.")
       (not (:overlap-checked financial)) (conj "Potwierdź sprawdzenie, czy wpłata nie została już uwzględniona."))))
 (defn editor-panel [state csrf]
   (let [editor (:editor state) current (:current editor) draft (:draft editor)
@@ -160,6 +184,8 @@
 (defn preview-item [item batch & [applied?]]
   (let [payload (:payload item) profile (or (:profile payload) (get-in payload [:donor]))]
     [:article {:class "preview-item"}
+     (when-let [reference (:duplicate-of payload)]
+       [:p (str "Zachowywana pozycja — " (display/source-row batch {:worksheet-index (:worksheet reference) :row-number (:row reference)}))])
      [:h5 (str (:ordinal item) ". " (if (and applied? (= "new-donor" (:kind item))) "Utworzony profil darczyńcy" (get kind-labels (:kind item))))]
      (when (:row-number item) [:p (display/source-row batch item)])
      (if profile

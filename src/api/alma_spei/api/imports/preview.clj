@@ -37,6 +37,7 @@
 (defn prepare [tx batch lock?]
   (let [sources (repository/source-rows tx (:id batch)) decisions (repository/all-decisions tx (:id batch))
         by-row (into {} (map (fn [d] [[(:worksheet-index d) (:row-number d)] d]) decisions))
+        sources-by-row (into {} (map (fn [row] [[(:worksheet-index row) (:row-number row)] row])) sources)
         targets (target-maps tx (:id batch) decisions lock?)
         catalog-version (catalog/version tx)
         checked (mapv (fn [row]
@@ -45,6 +46,8 @@
                               payload (:payload (imports/public-row row))
                               target (if (= "existing-donor" (:kind decision)) (get-in targets [:donors (:donor-id decision)])
                                          (get-in targets [:proposals (:proposal-id decision)]))
+                              reference (get-in input [:financial :duplicate-of])
+                              kept-key ((juxt :worksheet :row) reference)
                               code (cond
                                      (not= "valid" (:validation-state row)) "invalid-row"
                                      (not (:complete decision)) "missing-decision"
@@ -52,6 +55,12 @@
                                      (not (pos? (bigdec (:amount payload)))) "unsupported-amount"
                                      (or (nil? target) (not= (:target-version decision) (:version target))) "stale-target"
                                      (and (= "existing-donor" (:kind decision)) (not (:is-active target))) "inactive-donor"
+                                     (and reference
+                                          (not (decisions/same-file-match? {:worksheet (:worksheet-index row) :row (:row-number row)}
+                                                                           input payload
+                                                                           (some-> (get sources-by-row kept-key) imports/public-row)
+                                                                           (decisions/public-decision (get by-row kept-key)) catalog-version)))
+                                     "stale-row-duplicate"
                                      (and (:donation-id decision)
                                           (not (decisions/payment-matches? (get-in targets [:payments (:donation-id decision)])
                                                                            (:donor-id decision) payload (:financial input) (:donation-version decision)))) "duplicate-mismatch")]
@@ -70,16 +79,19 @@
                                                                   :profile (imports/decode-json (:profile proposal))})))
                              (sort-by str (set (keep :proposal-id selected))))
         payment-items (mapv (fn [{:keys [row decision input payload]}]
-                              (let [duplicate? (some? (:donation-id decision))]
+                              (let [reference (get-in input [:financial :duplicate-of])
+                                    duplicate? (or reference (some? (:donation-id decision)))]
                                 (item (if duplicate? "duplicate-reference" "new-payment") nil row
-                                      {:decision-version (:version decision) :target-kind (:kind decision)
-                                       :target-id (str (or (:donor-id decision) (:proposal-id decision))) :target-version (:target-version decision)
-                                       :target-label (if (:donor-id decision) (get-in targets [:donors (:donor-id decision) :name])
-                                                         (:name (imports/decode-json (get-in targets [:proposals (:proposal-id decision) :profile]))))
-                                       :amount (:amount payload) :received-on (:date payload) :currency (get-in input [:financial :currency])
-                                       :evidence (get-in input [:financial :evidence]) :overlap-checked (get-in input [:financial :overlap-checked])
-                                       :donation-id (some-> (:donation-id decision) str) :donation-version (:donation-version decision)
-                                       :source-rule-version (:rule-version row)}))) checked)
+                                      (cond-> {:decision-version (:version decision) :target-kind (:kind decision)
+                                               :target-id (str (or (:donor-id decision) (:proposal-id decision))) :target-version (:target-version decision)
+                                               :target-label (if (:donor-id decision) (get-in targets [:donors (:donor-id decision) :name])
+                                                                 (:name (imports/decode-json (get-in targets [:proposals (:proposal-id decision) :profile]))))
+                                               :amount (:amount payload) :received-on (:date payload) :currency (get-in input [:financial :currency])
+                                               :evidence (get-in input [:financial :evidence]) :overlap-checked (get-in input [:financial :overlap-checked])
+                                               :donation-id (some-> (:donation-id decision) str) :donation-version (:donation-version decision)
+                                               :source-rule-version (:rule-version row)}
+                                        reference (assoc :duplicate-of reference))))) checked)
+        payment-items (sort-by #(if (get-in % [:payload :duplicate-of]) 1 0) payment-items)
         items (mapv (fn [i value] (assoc value :ordinal (inc i))) (range) (concat donor-items proposal-items payment-items))
         new-payments (filter #(= "new-payment" (:kind %)) payment-items)
         totals (reduce (fn [totals payment] (update totals (get-in payment [:payload :currency]) (fnil + 0M) (bigdec (get-in payment [:payload :amount])))) {} new-payments)]

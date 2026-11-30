@@ -16,14 +16,18 @@
                      (when (and (vector? path) (= 1 (count path)) field)
                        {:field [field] :message (get contract/field-messages field)})))) (:errors body)))
 
-(defn request! [fetch-fn dispatch {:keys [id kind request-id offset limit input csrf] :as request}]
-  (let [mutation? (= kind :save)
-        schema (case kind :save contract/donor-response :history contract/history-response contract/detail-response)
-        reply #(dispatch (if mutation? [:donors/card-saved request-id %] [:donors/card-loaded kind request-id %]))
+(defn request! [fetch-fn dispatch {:keys [id kind request-id offset limit input csrf]}]
+  (let [management? (contains? #{:archive :merge} kind)
+        mutation? (or management? (= kind :save))
+        schema (case kind (:save :archive) contract/donor-response :merge contract/merge-response
+                     :history contract/history-response contract/detail-response)
+        reply #(dispatch (cond management? [:donors/management-saved request-id %]
+                               mutation? [:donors/card-saved request-id %]
+                               :else [:donors/card-loaded kind request-id %]))
         path (str "/api/donors/" (js/encodeURIComponent id)
-                  (when (= kind :history) "/history")
+                  (case kind :history "/history" :archive "/archive" :merge "/merge" nil)
                   (when-not mutation? (str "?limit=" limit "&offset=" offset)))
-        options (cond-> {:method (if mutation? "PUT" "GET") :credentials "same-origin" :cache "no-store"
+        options (cond-> {:method (cond management? "POST" mutation? "PUT" :else "GET") :credentials "same-origin" :cache "no-store"
                          :headers {"Accept" "application/json"}}
                   mutation? (assoc :body (js/JSON.stringify (clj->js input))
                                    :headers {"Accept" "application/json" "Content-Type" "application/json" "X-CSRF-Token" csrf}))]
@@ -39,10 +43,18 @@
                        (.then (fn [body]
                                 (let [data (js->clj body :keywordize-keys true)]
                                   (reply (if (and (validation/valid? schema data)
-                                                  (or (= kind :history) (= id (get-in data [:donor :id]))))
+                                                  (case kind
+                                                    :history true
+                                                    :merge (and (= id (get-in data [:source :id]))
+                                                                (= (:target-id input) (get-in data [:target :id]))
+                                                                (false? (get-in data [:source :is-active]))
+                                                                (true? (get-in data [:target :is-active])))
+                                                    :archive (and (= id (get-in data [:donor :id]))
+                                                                  (false? (get-in data [:donor :is-active])))
+                                                    (= id (get-in data [:donor :id]))))
                                            {:data data} {:error (if mutation? :uncertain :invalid-response)})))))
                        (.catch (fn [_] (reply {:error (if mutation? :uncertain :invalid-response)})))))))
-        (.catch (fn [_] (reply {:error (if (= :save (:kind request)) :uncertain :unavailable)}))))))
+        (.catch (fn [_] (reply {:error (if mutation? :uncertain :unavailable)}))))))
 
 (rf/reg-fx :donors/card-request #(request! js/fetch rf/dispatch %))
 (rf/reg-fx :donors/card-save #(request! js/fetch rf/dispatch (assoc % :kind :save)))

@@ -48,6 +48,7 @@
     (cond
       (not= "valid" (:validation-state row)) {:reason "invalid-row"}
       (not (pos? (bigdec (:amount payload)))) {:reason "unsupported-amount"}
+      (= contract/archived-identity-match (:reason plan)) plan
       (> (get (:repeats ctx) key 0) 1) {:reason "payment-ambiguity"}
       (and (or (:profile plan) (= "donor-type" (:reason plan)))
            (seq (suggestions/suggestions (get-in ctx [:index :suggestions]) profile)))
@@ -66,15 +67,33 @@
   (let [selected-policy (policy tx (:id batch))
         ctx (context tx (:id batch) selected-policy)
         saved (into {} (map (juxt #(vector (:worksheet-index %) (:row-number %)) identity) (repository/all-decisions tx (:id batch))))
+        source-by-row (into {} (map (juxt #(vector (:worksheet-index %) (:row-number %)) identity)) (:rows ctx))
         revision (catalog/version tx)
         rows (mapv (fn [row profile key]
                      (let [decision (get saved [(:worksheet-index row) (:row-number row)])
-                           valid? (and (:complete decision) (= revision (:accepted-catalog-version decision))
+                           input (decisions/public-decision decision)
+                           reference (get-in input [:financial :duplicate-of])
+                           kept-key ((juxt :worksheet :row) reference)
+                           stale-reference? (and reference
+                                                 (not (decisions/same-file-match? {:worksheet (:worksheet-index row) :row (:row-number row)}
+                                                                                  input (:payload row) (get source-by-row kept-key)
+                                                                                  (decisions/public-decision (get saved kept-key)) revision)))
+                           valid? (and (not stale-reference?) (:complete decision) (= revision (:accepted-catalog-version decision))
                                        (= "valid" (:validation-state row)) (pos? (bigdec (get-in row [:payload :amount]))))
                            plan (when-not valid? (classify ctx row profile key))
-                           candidates (when (and profile (not valid?) (= "valid" (:validation-state row)))
+                           archived-match? (= contract/archived-identity-match (:reason plan))
+                           candidates (cond
+                                        archived-match? (map (fn [donor] {:donor donor :reason "Zgodna pełna nazwa i pełny adres."})
+                                                             (take 5 (sort-by :id (:candidates plan))))
+                                        (and profile (not valid?) (= "valid" (:validation-state row)))
                                         (suggestions/suggestions (get-in ctx [:index :suggestions]) profile))]
-                       {:row row :decision decision :resolved valid? :reason (if (and (:complete decision) (not= revision (:accepted-catalog-version decision))) "stale-catalog" (if (and decision (not= "unresolved" (:kind decision)) (not (:complete decision))) "payment-ambiguity" (or (:reason plan) "manual-review")))
+                       {:row row :decision decision :resolved valid?
+                        :reason (cond
+                                  stale-reference? "stale-row-duplicate"
+                                  archived-match? (:reason plan)
+                                  (and (:complete decision) (not= revision (:accepted-catalog-version decision))) "stale-catalog"
+                                  (and decision (not= "unresolved" (:kind decision)) (not (:complete decision))) "payment-ambiguity"
+                                  :else (or (:reason plan) "manual-review"))
                         :new-profile-candidate (boolean (and profile (empty? candidates)
                                                              (or (:profile plan) (= "donor-type" (:reason plan)))))
                         :candidates (mapv (fn [{:keys [donor reason]}]
@@ -96,7 +115,8 @@
         counts {:total (count rows) :matched (count (filter #(= "existing-donor" (get-in % [:decision :kind])) resolved))
                 :new-donors (count (set (keep #(get-in % [:decision :proposal-id]) resolved)))
                 :new-payments (count (filter #(= "new" (:disposition (imports/decode-json (get-in % [:decision :financial])))) resolved))
-                :duplicates (count (keep #(get-in % [:decision :donation-id]) resolved)) :exceptions (count exceptions)}]
+                :duplicates (count (filter #(or (get-in % [:decision :donation-id])
+                                                (= "same-file" (:disposition (imports/decode-json (get-in % [:decision :financial]))))) resolved)) :exceptions (count exceptions)}]
     {:batch (imports/public-batch batch) :catalog-version revision :policy selected-policy :counts counts
      :totals (mapv (fn [[currency amount]] {:currency currency :amount (.toPlainString ^java.math.BigDecimal amount)}) (sort-by key totals))
      :queue queue :exact-match-count (count exact-matches)

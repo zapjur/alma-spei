@@ -70,3 +70,13 @@
     (is (not (validation/valid? donors/donation (assoc payment :amount 123.45))))
     (is (not (validation/valid? donors/donation (assoc payment :amount "NaN"))))
     (is (not (validation/valid? donors/donation (assoc payment :amount "123.45678"))))))
+
+(deftest merge-and-archive-contracts-require-versions-and-closed-field-choices
+  (let [merge {:target-id "00000000-0000-0000-0000-000000000001"
+               :source-version 1 :target-version 2 :field-choices {:street "source" :name "target"}}]
+    (is (validation/valid? donors/merge-donors merge))
+    (is (not (validation/valid? donors/merge-donors (dissoc merge :target-version))))
+    (is (not (validation/valid? donors/merge-donors (assoc-in merge [:field-choices :is-active] "source"))))
+    (is (not (validation/valid? donors/merge-donors (assoc-in merge [:field-choices :street] "invented"))))
+    (is (validation/valid? donors/archive-donor {:version 1}))
+    (is (not (validation/valid? donors/archive-donor {:version 1 :is-active true})))))

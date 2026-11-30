@@ -21,9 +21,9 @@
   (let [completed (now)]
     {:artifact-ref (UUID/randomUUID) :completed-at (Timestamp/from completed) :expires-at (Timestamp/from (.plusSeconds completed 300))}))
 (defn create! [ds settings token csrf id preview-id input]
-  (imports/validate! contract/backup-input input)
   (let [binding (jdbc/with-transaction [tx ds]
                   (let [actor (execution/authorize! tx token csrf)]
+                    (imports/validate! contract/backup-input input)
                     (enabled! settings)
                     (catalog/lock! tx)
                     (let [batch (imports/locked-batch! tx id (:batch-version input))
