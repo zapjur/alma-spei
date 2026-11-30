@@ -38,9 +38,12 @@
 (defn plan!
   ([] (plan! nil 1))
   ([donor rows]
-   (let [source-text (apply str (repeat rows (str "2026-01-02;Synthetic execution sender;Synthetic evidence " (UUID/randomUUID) ";12.3400\n")))
+   (plan! donor rows "Synthetic execution sender"
+          {:entity-type "organization" :name "Synthetic Execution Organization" :city "Synthetic City"}))
+  ([donor rows sender profile]
+   (let [source-text (apply str (repeat rows (str "2026-01-02;" sender ";Synthetic evidence " (UUID/randomUUID) ";12.3400\n")))
          batch (review/batch source-text)
-         proposed (when-not donor (successful (review/propose batch {:entity-type "organization" :name "Synthetic Execution Organization" :city "Synthetic City"})))
+         proposed (when-not donor (successful (review/propose batch profile)))
          batch (or (:batch proposed) batch)
          batch (reduce (fn [b row]
                          (:batch (successful (call :put (review/path b (str "/rows/1/" row "/decision"))
@@ -175,15 +178,34 @@
       (is (= [1 1] (mapv count-of ["import_undos" "donation_reversals"]))))))
 
 (deftest undone-file-reimport-starts-fresh-without-losing-history
-  (let [plan (plan!) result (commit! plan) undone (undo! result)
+  (let [plan (plan! nil 1 "Synthetic Organization, ul. Testowa 1, 30-001 Kraków"
+                    {:entity-type "organization" :name "Synthetic Organization"
+                     :street "ul. Testowa 1" :postal-code "30-001" :city "Kraków"}) result (commit! plan) undone (undo! result)
         reimport (fixture/upload "renamed-synthetic.csv" (.getBytes ^String (:source-text plan) "UTF-8")
                                  {"source" "bank" "separator" ";" "retry-batch-id" (get-in undone [:body :batch :id])
-                                  "version" (str (get-in undone [:body :batch :version])) "confirmed" "true"} {})]
+                                  "version" (str (get-in undone [:body :batch :version])) "confirmed" "true"} {})
+        batch (get-in reimport [:body :batch])
+        report (successful (call :post (review/path batch "/reconciliation")
+                                 {:batch-version (:version batch) :policy {:currency "PLN" :new-donor-type "organization"}}))
+        exception (first (:exceptions report))
+        candidate (first (:candidates exception))
+        assignment (call :post (review/path batch "/reconciliation/identity")
+                         {:batch-version (get-in report [:batch :version]) :catalog-version (:catalog-version report)
+                          :worksheet 1 :row 1 :kind "existing-donor" :target-id (:id candidate)
+                          :target-version (:version candidate)})]
     (is (= 201 (:status reimport)))
     (is (= 2 (get-in reimport [:body :batch :attempt-number])))
     (is (= 0 (get-in reimport [:body :batch :reviewed-rows])))
+    (is (= "archived-identity-match" (:reason exception)))
+    (is (= [(str (first (ids "donors")))] (mapv :id (:candidates exception))))
+    (is (false? (:is-active candidate)))
+    (is (false? (:new-profile-candidate exception)))
+    (is (= 0 (get-in report [:batch :reviewed-rows])))
+    (is (false? (:ready report)))
+    (is (= 409 (:status assignment)))
+    (is (= "inactive-donor" (get-in assignment [:body :code])))
     (is (= 2 (count-of "import_batches")))
-    (is (= 1 (count-of "import_review_decisions")))
+    (is (= 2 (count-of "import_review_decisions")))
     (is (= 0 (count-of "active_donations")))
     (is (= 409 (:status (fixture/upload "same.csv" (.getBytes ^String (:source-text plan) "UTF-8") {"source" "bank" "separator" ";"} {}))))))
 

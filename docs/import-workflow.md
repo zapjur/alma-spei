@@ -170,6 +170,11 @@ and zero reviewed rows; old decisions, approval and backup are not copied. Ordin
 identical-byte uploads remain duplicates. Read-only history/outcome/applied-items/
 undo-eligibility APIs support #40; GET eligibility never replaces POST preflight.
 
+If an imported sender's full name and address match only archived profiles,
+automatic reconciliation leaves the row unresolved. The exception shows the exact
+archived matches for inspection before preparing any new profile. Assigning a
+payment still requires an active profile.
+
 Backup requests run outside the write transaction and are revalidated afterward.
 Default-disabled synthetic receipts expire after five minutes and are bound to the
 exact preview/catalogue. They create no actual backup. Real operational/privacy

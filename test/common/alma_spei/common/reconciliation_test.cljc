@@ -11,10 +11,15 @@
 (deftest certain-identity-requires-unique-full-identity
   (is (= "one" (get-in (matching/donor-plan (assoc profile :name " JAN   KOWALSKI ") [donor] nil) [:donor :id])))
   (doseq [candidates [[donor (assoc donor :id "two")]
-                      [(assoc donor :is-active false)]
                       [(assoc donor :street "ul. Lipowa 13/4")]
                       [(assoc donor :name "Anna Kowalska")]]]
     (is (= "identity-ambiguity" (:reason (matching/donor-plan profile candidates "individual"))))))
+(deftest only-exact-archived-profiles-are-reported-as-archived-matches
+  (let [archived (assoc donor :is-active false)
+        partial (assoc archived :id "two" :street "ul. Lipowa 13/4")]
+    (is (= {:reason "archived-identity-match" :candidates [archived]}
+           (matching/donor-plan profile [archived partial] "individual")))
+    (is (= "identity-ambiguity" (:reason (matching/donor-plan profile [archived (assoc donor :id "three")] "individual"))))))
 (deftest new-profile-needs-explicit-source-type-and-preserves-full-name
   (is (= "donor-type" (:reason (matching/donor-plan profile [] nil))))
   (let [result (matching/donor-plan profile [] "individual")]
