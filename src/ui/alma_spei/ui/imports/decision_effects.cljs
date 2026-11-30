@@ -13,7 +13,7 @@
     (str base (case op
                 :reconcile "/reconciliation" :reconciliation (str "/reconciliation" page "&queue=" queue
                                                                   (when row (str "&worksheet=" worksheet "&row=" row)))
-                (:decision-load :decision-save) (str "/rows/" worksheet "/" row "/decision")
+                (:decision-load :decision-save :duplicate-candidate) (str "/rows/" worksheet "/" row "/decision")
                 :proposal-create "/donor-proposals" :proposal-update (str "/donor-proposals/" proposal-id)
                 :proposals (str "/donor-proposals" page)
                 :payments (str "/payments" page "&donor-id=" donor-id)
@@ -21,14 +21,14 @@
                 :preview-create "/preview" :preview-load (str "/previews/" preview-id)
                 :items (str "/previews/" preview-id "/items" page)))))
 (defn valid? [data {:keys [op batch-id worksheet row proposal-id donor-id preview-id limit offset queue]}]
-  (and (validation/valid? (case op (:decision-load :decision-save) contract/decision-response
+  (and (validation/valid? (case op (:decision-load :decision-save :duplicate-candidate) contract/decision-response
                                 (:reconcile :reconciliation) reconciliation/response
                                 (:proposal-create :proposal-update) contract/proposal-response :proposals contract/proposals-response
                                 :payments contract/payments-response :events contract/events-response :blockers contract/blockers-response
                                 (:preview-create :preview-load) contract/preview-response :items contract/items-response) data)
        (= batch-id (if (= op :items) (get-in data [:preview :batch-id]) (get-in data [:batch :id])))
        (case op
-         (:decision-load :decision-save) (and (= worksheet (get-in data [:row :worksheet-index])) (= row (get-in data [:row :row-number])))
+         (:decision-load :decision-save :duplicate-candidate) (and (= worksheet (get-in data [:row :worksheet-index])) (= row (get-in data [:row :row-number])))
          :reconciliation (let [exact? (= queue "exact")
                                total (if exact? (:exact-match-count data) (get-in data [:counts :exceptions]))]
                            (and (= queue (:queue data)) (= limit (:limit data)) (= offset (:offset data))

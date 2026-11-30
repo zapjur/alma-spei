@@ -26,13 +26,17 @@
   (let [locator (get-in db [:review :selected]) batch (get-in db [:review :work :batch])]
     (if (and locator batch (= "review" (:state batch)))
       (request (-> db (assoc-in [:review :editor] {:batch-version (:version batch)})
-                   (update :review dissoc :aux :preview)) [:editor] :decision-load locator)
+                   (update :review dissoc :aux :preview :duplicate-candidate)) [:editor] :decision-load locator)
       {:db db})))
 (defn reload [db _] (load-editor db))
 (defn field [db [_ path value]]
   (if (and (editable? (get-in db [:review :editor]))
            (contains? #{[:financial :currency] [:financial :evidence] [:financial :disposition] [:financial :overlap-checked]} path))
-    (let [db (assoc-in db (into [:review :editor :draft] path) value)]
+    (let [db (assoc-in db (into [:review :editor :draft] path) value)
+          db (cond-> db
+               (#{[:financial :currency] [:financial :disposition]} path)
+               (-> (update-in [:review :editor :draft :financial] dissoc :duplicate-of)
+                   (update :review dissoc :duplicate-candidate)))]
       (if (= path [:financial :disposition])
         (-> db (assoc-in [:review :editor :draft :donation-id] nil)
             (assoc-in [:review :editor :draft :donation-version] nil)
@@ -44,6 +48,8 @@
                       :donation-id nil :donation-version nil)
         (assoc-in [:review :editor :draft :financial :disposition] "unresolved")
         (assoc-in [:review :editor :draft :financial :overlap-checked] false)
+        (update-in [:review :editor :draft :financial] dissoc :duplicate-of)
+        (update :review dissoc :duplicate-candidate)
         (update-in [:review :aux] dissoc :payments)
         (assoc-in [:review :choosing] false)
         (cond-> (get-in db [:review :resolving])
@@ -58,7 +64,7 @@
 (defn saveable? [state]
   (let [input (build-input state)]
     (and (editable? (:editor state)) (validation/valid? contract/decision-input input)
-         (or (not= "existing" (get-in input [:financial :disposition])) (contract/complete? input)))))
+         (or (not (contains? #{"existing" "same-file"} (get-in input [:financial :disposition]))) (contract/complete? input)))))
 (defn complete-saveable? [state]
   (let [row (get-in state [:editor :row])]
     (and (saveable? state) (contract/complete? (build-input state))
@@ -176,6 +182,44 @@
           (get-in db [:review :open-confirmation]) (assoc :decision/confirmation {:batch-id (get-in data [:batch :id]) :preview-id (get-in data [:preview :id])})
           (not (get-in db [:review :open-confirmation])) (assoc :dispatch [:decision/aux :items 0]))
         :else {:db (assoc-in db (into [:review] slot) {:status :ready :data data})})))
+(defn duplicate-lookup [db [_ row-text]]
+  (let [state (:review db)
+        locator {:worksheet (get-in state [:selected :worksheet])
+                 :row (when (re-matches #"[1-9][0-9]{0,6}" row-text) (js/Number row-text))}]
+    (if (and (editable? (:editor state)) (= "same-file" (get-in state [:editor :draft :financial :disposition]))
+             (:row locator) (not= locator (:selected state)))
+      (request db [:duplicate-candidate] :duplicate-candidate locator)
+      {:db (assoc-in db [:review :duplicate-candidate] {:status :error :error :invalid-duplicate})})))
+
+(defn decimal-key [value]
+  (when value (-> value (str/replace #"(\.[0-9]*?)0+$" "$1") (str/replace #"\.$" ""))))
+
+(defn eligible-candidate? [{:keys [editor duplicate-candidate]}]
+  (let [data (:data duplicate-candidate)
+        kept (:decision data)
+        draft (:draft editor)
+        fields [:kind :donor-id :proposal-id :target-version]]
+    (and (= :ready (:status duplicate-candidate))
+         (= "same-file" (get-in draft [:financial :disposition]))
+         (:complete kept)
+         (= (:catalog-version editor) (:accepted-catalog-version kept))
+         (= "valid" (get-in data [:row :validation-state]))
+         (= "new" (get-in kept [:financial :disposition]))
+         (= (select-keys draft fields) (select-keys kept fields))
+         (= (get-in draft [:financial :currency]) (get-in kept [:financial :currency]))
+         (= (get-in editor [:row :payload :date]) (get-in data [:row :payload :date]))
+         (= (decimal-key (get-in editor [:row :payload :amount])) (decimal-key (get-in data [:row :payload :amount]))))))
+
+(defn choose-duplicate [db _]
+  (let [{:keys [editor duplicate-candidate] :as state} (:review db)
+        {:keys [decision row]} (:data duplicate-candidate)]
+    (if (and (editable? editor) (eligible-candidate? state))
+      (-> db
+          (assoc-in [:review :editor :draft :financial :duplicate-of]
+                    {:worksheet (:worksheet-index row) :row (:row-number row) :version (:version decision)})
+          (assoc-in [:review :editor :draft :financial :overlap-checked] false))
+      db)))
+
 (defn with-db [handler] (fn [{:keys [db]} event] (handler db event)))
 (rf/reg-event-fx :decision/reload (with-db reload))
 (rf/reg-event-db :decision/field field)
@@ -211,3 +255,6 @@
   (let [result (create-preview db [:decision/preview csrf])]
     (if (:decision/request result) (assoc-in result [:db :review :open-confirmation] true) result)))
 (rf/reg-event-fx :decision/automatic-preview (with-db automatic-preview))
+
+(rf/reg-event-fx :decision/duplicate-lookup (with-db duplicate-lookup))
+(rf/reg-event-db :decision/choose-duplicate choose-duplicate)

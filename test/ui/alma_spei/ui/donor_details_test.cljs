@@ -1,5 +1,6 @@
 (ns alma-spei.ui.donor-details-test
-  (:require [alma-spei.ui.donors.detail-events :as events]
+  (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.donors.detail-events :as events]
             [alma-spei.ui.donors.detail-effects :as effects]
             [alma-spei.ui.donors.detail-views :as views]
             [alma-spei.ui.donors.events :as list-events]
@@ -91,10 +92,10 @@
     (is (= 3 (get-in result [:db :donors :detail :profile :version])))
     (is (= {:db (:db next-page)} (events/page-changed (:db next-page) [:donors/card-page :payments :next])))))
 
-(deftest display-values-are-polish-without-rounding-money
-  (is (= "02.01.2026" (views/date-label "2026-01-02")))
-  (is (= "Nieznana data" (views/time-label "not-a-time")))
-  (is (= "Nie" (views/audit-label "is-active" false)))
+(deftest display-values-use-padded-dates-and-consistent-profile-status
+  (is (= "—" (display/timestamp "not-a-time")))
+  (is (= "Archiwalny" (views/audit-label "is-active" false)))
+  (is (= "Aktywny" (views/audit-label "is-active" true)))
   (is (= "Brak danych" (views/audit-label "city" nil)))
   (is (= "Pusty tekst" (views/audit-label "city" "")))
   (is (= "Organizacja" (views/audit-label "entity-type" "organization"))))

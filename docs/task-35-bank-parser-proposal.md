@@ -56,6 +56,9 @@ material override or additional dependency requires a revised proposal.
 - CSV: strict UTF-8, optional initial BOM, double-quote escaping; caller explicitly
   chooses comma or semicolon separator. No delimiter or encoding guesses. A logical
   record number is the CSV locator (quoted multiline text can span physical lines).
+  For a bank CSV record wider than expected, the upload error includes an
+  optional `columns` object with `row`, `expected`, and `actual`. It contains
+  counts only.
 - Dates: CSV uses strict `yyyy-MM-dd` or `dd.MM.yyyy`; XLSX accepts the same text or
   numeric date cells with date formatting, using the workbook's 1900/1904 epoch.
   Reject fractional-day serials, invalid dates and fictitious 1900-02-29. Verify
@@ -63,6 +66,13 @@ material override or additional dependency requires a revised proposal.
 - Amounts: exact decimal strings/BigDecimal from source numeric lexemes; signed,
   nonzero, at most four fractional digits and within canonical numeric(20,4) range.
   Text allows one decimal dot or comma, no grouping, currency suffix or exponent.
+  Task #78 rejects ambiguous bank CSV amounts whose dot could mark a single
+  thousands group. An optional sign and one to three integer digits (starting
+  with a nonzero digit) followed by a dot and exactly three digits are ambiguous.
+  For example, use `1,000` for one or `1000` for one thousand. Values such as
+  `0.125` and numeric XLSX cells retain their exact decimal interpretation.
+  The new rule applies when the source is parsed. Existing batches retain their
+  original validation results and parsing version.
   Do not round or pass amounts through binary floating point. Preserve negative
   observations for review; their later canonical treatment remains unresolved.
 - Sender text required, description optional; trim surrounding whitespace only.

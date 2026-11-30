@@ -1,5 +1,6 @@
 (ns alma-spei.ui.donors.views
-  (:require [alma-spei.ui.donors.effects]
+  (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.donors.effects]
             [alma-spei.ui.donors.detail-views :as details]
             [alma-spei.ui.donors.labels :as labels]
             [alma-spei.ui.donors.location :as location]
@@ -86,7 +87,7 @@
 (defn error-panel [error refresh-session]
   [:div {:role "alert"}
    [:p (case error
-         :unauthenticated "Sesja wygasła. Zaloguj się ponownie."
+         :unauthenticated display/session-ended
          :forbidden "Nie można wyświetlić listy. Odśwież sesję."
          :invalid-response "Nie udało się odczytać listy darczyńców. Spróbuj ponownie."
          "Nie udało się pobrać listy darczyńców. Sprawdź połączenie i spróbuj ponownie.")]

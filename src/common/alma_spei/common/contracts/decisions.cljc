@@ -6,8 +6,10 @@
 (def version imports/positive-integer)
 (def expected [:int {:min 0 :max imports/safe-maximum}])
 (def currency [:re #"^[A-Z]{3}$"])
+(def duplicate-locator [:map {:closed true} [:worksheet version] [:row version] [:version version]])
 (def financial [:map {:closed true} [:currency [:maybe currency]] [:evidence [:string {:max 500}]]
-                [:disposition [:enum "unresolved" "new" "existing"]] [:overlap-checked :boolean]])
+                [:disposition [:enum "unresolved" "new" "existing" "same-file"]] [:overlap-checked :boolean]
+                [:duplicate-of {:optional true} duplicate-locator]])
 (def proposal-create [:map {:closed true} [:batch-version version] [:catalog-version version] [:profile donors/create-donor]
                       [:checked-existing [:= true]] [:checked-proposals [:= true]]])
 (def proposal-update [:map {:closed true} [:batch-version version] [:version version] [:profile donors/create-donor]])
@@ -16,6 +18,7 @@
          "unresolved" (every? nil? [donor-id proposal-id target-version financial donation-id donation-version])
          "existing-donor" (and donor-id target-version (nil? proposal-id))
          "new-proposal" (and proposal-id target-version (nil? donor-id)) false)
+       (= (= "same-file" (:disposition financial)) (some? (:duplicate-of financial)))
        (if (= "existing" (:disposition financial))
          (and (= kind "existing-donor") donation-id donation-version)
          (every? nil? [donation-id donation-version]))))
@@ -31,7 +34,7 @@
 (defn complete? [{:keys [kind financial]}]
   (boolean (and (not= kind "unresolved") financial
                 (:currency financial) (domain/nonblank-text? (:evidence financial))
-                (contains? #{"new" "existing"} (:disposition financial)) (:overlap-checked financial))))
+                (contains? #{"new" "existing" "same-file"} (:disposition financial)) (:overlap-checked financial))))
 (def proposal [:map {:closed true} [:id imports/identifier] [:batch-id imports/identifier] [:version version]
                [:profile donors/create-donor] [:created-by imports/identifier] [:updated-by imports/identifier]
                [:created-at :string] [:updated-at :string]])
@@ -73,4 +76,5 @@
    "unsupported-amount" "Kwota ujemna wymaga ustalenia zasad zwrotów."
    "stale-target" "Profil lub propozycja zmieniły się. Zweryfikuj decyzję ponownie."
    "inactive-donor" "Wybrany profil jest archiwalny."
-   "duplicate-mismatch" "Wskazana wpłata nie odpowiada faktom z tego wiersza."})
+   "duplicate-mismatch" "Wskazana wpłata nie odpowiada faktom z tego wiersza."
+   "stale-row-duplicate" "Zachowywany wiersz się zmienił lub nie odpowiada tej wpłacie. Wybierz go ponownie."})

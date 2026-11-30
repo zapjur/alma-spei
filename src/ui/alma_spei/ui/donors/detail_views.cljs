@@ -3,30 +3,29 @@
             [alma-spei.ui.donors.detail-events :as events]
             [alma-spei.ui.donors.labels :as labels]
             [alma-spei.ui.donors.location :as location]
+            [alma-spei.ui.donors.management-events :as management]
+            [alma-spei.ui.display :as display]
             [clojure.string :as str]
-            [re-frame.core :as rf]))
+            [re-frame.core :as rf]
+            [reagent.core :as r]))
 
 (defn focus-heading [element] (when element (.focus element)))
 (defn refresh! [card]
   (when (or (not (events/dirty? card)) (js/confirm "Wczytać aktualne dane i odrzucić niezapisane zmiany?"))
     (rf/dispatch [:donors/card-reload])))
 
-(defn date-label [value]
-  (str/join "." (reverse (str/split value #"-"))))
-(defn time-label [value]
-  (let [date (js/Date. value)]
-    (if (js/isNaN (.getTime date)) "Nieznana data" (.toLocaleString date "pl-PL"))))
 (defn audit-label [field value]
   (cond (nil? value) "Brak danych"
         (= "" value) "Pusty tekst"
         (= field "entity-type") (get labels/entity-types value value)
+        (= field "is-active") (if value "Aktywny" "Archiwalny")
         (boolean? value) (if value "Tak" "Nie")
         :else value))
 
 (defn read-error [error retry refresh-session]
   [:div {:role "alert"}
    [:p (case error :not-found "Nie znaleziono darczyńcy. Wróć do listy."
-             :unauthenticated "Sesja wygasła. Zaloguj się ponownie."
+             :unauthenticated display/session-ended
              :forbidden "Nie można wyświetlić danych. Odśwież sesję."
              :invalid-response "Nie udało się odczytać danych darczyńcy. Spróbuj ponownie."
              "Nie udało się pobrać danych. Sprawdź połączenie i spróbuj ponownie.")]
@@ -59,8 +58,8 @@
              [:caption "Wpłaty — tylko do odczytu"]
              [:thead [:tr [:th {:scope "col"} "Data wpływu"] [:th {:scope "col"} "Kwota"] [:th {:scope "col"} "Waluta"]]]
              [:tbody (for [payment rows]
-                       ^{:key (:id payment)} [:tr [:td (date-label (:received-on payment))]
-                                              [:td {:class "donor-amount"} (str/replace (:amount payment) "." ",")]
+                       ^{:key (:id payment)} [:tr [:td (display/calendar-date (:received-on payment))]
+                                              [:td {:class "donor-amount"} (display/amount (:amount payment))]
                                               [:td (:currency payment)]])]]]))
      [page-controls card :payments "historii wpłat"]]))
 
@@ -77,7 +76,7 @@
               ^{:key (:id event)}
               [:article
                [:h4 (get labels/actions (:action event))]
-               [:p [:time {:date-time (:occurred-at event)} (time-label (:occurred-at event))]
+               [:p [:time {:date-time (:occurred-at event)} (display/timestamp (:occurred-at event))]
                 " · " (:actor-name event)]
                [:table {:class "donor-change-table"}
                 [:caption "Zmienione pola"]
@@ -116,7 +115,7 @@
      (when-let [error (:save-error card)]
        [:div {:role "alert"}
         [:p (case error
-              :conflict "Dane darczyńcy zostały zmienione przez inną osobę. Twoje zmiany nie zostały zapisane. Zachowaj potrzebne zmiany z formularza, a następnie wczytaj aktualne dane."
+              :conflict "Dane darczyńcy zmieniły się od otwarcia formularza. Twoje zmiany nie zostały zapisane. Zachowaj potrzebne zmiany z formularza, a następnie wczytaj aktualne dane."
               :uncertain "Nie udało się potwierdzić zapisu. Odśwież kartę, aby sprawdzić, czy zmiany zostały zapisane."
               :not-found "Nie znaleziono darczyńcy. Zmiany nie zostały zapisane."
               :too-large "Dane formularza są zbyt długie. Skróć wpisane wartości."
@@ -128,6 +127,102 @@
      [:button {:type "button" :disabled (= :saving (:save-status card))
                :on-click #(rf/dispatch [:donors/edit-cancel])} "Anuluj edycję"]]))
 
+(defn target-search [source {:keys [search status]}]
+  (let [{:keys [query result]} search
+        {:keys [offset limit]} query
+        disabled? (not= status :idle)
+        page! #(rf/dispatch [:donors/management-search (:search query) %])]
+    [:<>
+     [:form {:on-submit (fn [event]
+                          (.preventDefault event)
+                          (let [value (.. event -currentTarget -elements (namedItem "target") -value)]
+                            (rf/dispatch [:donors/management-search (str/trim value) 0])))}
+      [:label {:for "donor-merge-search"} "Nazwa aktywnego profilu"]
+      [:input {:name "target" :id "donor-merge-search" :max-length 200 :disabled disabled? :auto-complete "off"}]
+      [:button {:type "submit" :disabled disabled?} "Szukaj"]]
+     (case (:status search)
+       :loading [:p {:role "status"} "Wyszukiwanie profili…"]
+       :error [:p {:role "alert"} "Nie udało się wyszukać profili. Spróbuj ponownie."]
+       :ready (let [targets (remove #(= (:id source) (:id %)) (:donors result))]
+                [:<>
+                 (if (seq targets)
+                   [:ul
+                    (for [{:keys [id name city street]} targets]
+                      ^{:key id} [:li [:button {:type "button" :disabled disabled?
+                                                :on-click #(rf/dispatch [:donors/management-select id])}
+                                       (str name (when (seq city) (str ", " city)) (when (seq street) (str ", " street)))]])]
+                   [:p "Na tej stronie nie ma innych aktywnych profili."])
+                 (when (or (pos? offset) (> (:total result) limit))
+                   [:nav {:aria-label "Strony wyników wyszukiwania"}
+                    [:button {:type "button" :disabled (or disabled? (zero? offset))
+                              :on-click #(page! (max 0 (- offset limit)))} "Poprzednia strona"]
+                    [:button {:type "button" :disabled (or disabled? (>= (+ offset limit) (:total result)))
+                              :on-click #(page! (+ offset limit))} "Następna strona"]])])
+       nil)]))
+
+(defn merge-summary [card]
+  (let [{:keys [profile management payments]} card
+        {:keys [target choices status]} management
+        fields (management/differences profile target)]
+    (when target
+      [:section {:aria-label "Podsumowanie połączenia"}
+       [:p "Zostanie zachowany profil: " [:strong (:name target)]]
+       [:p "Zostanie zarchiwizowany profil: " [:strong (:name profile)]]
+       [:p "Cała historia wpłat zostanie przeniesiona do zachowanego profilu."
+        (when (= :ready (:status payments)) (str " Wpłaty widoczne na karcie źródłowej: " (:total payments) "."))]
+       (when (seq fields)
+         [:fieldset {:disabled (not= :idle status)}
+          [:legend "Wybierz wartość każdego różniącego się pola"]
+          (for [field fields :let [id (str "merge-choice-" (name field))]]
+            ^{:key field}
+            [:div {:class "donor-edit-field"}
+             [:label {:for id} (get labels/fields field)]
+             [:select {:id id :value (get choices field "")
+                       :on-change #(rf/dispatch [:donors/management-choice field (.. % -target -value)])}
+              [:option {:value "" :disabled true} "Wybierz wartość"]
+              [:option {:value "source"} (str "Z profilu archiwizowanego: " (audit-label (name field) (get profile field)))]
+              [:option {:value "target"} (str "Z profilu zachowywanego: " (audit-label (name field) (get target field)))]]])])])))
+
+(defn management-dialog [card csrf]
+  (r/with-let [element (volatile! nil)
+               opener (.-activeElement js/document)
+               show! (fn [node]
+                       (when (and node (not (.-open node)))
+                         (vreset! element node)
+                         (.showModal node)
+                         (some-> (.querySelector node "[data-initial-focus]") .focus)))]
+    (let [{:keys [kind status error] :as dialog} (:management card)
+          merge? (= :merge kind)
+          saving? (= :saving status)
+          cancel! #(rf/dispatch [:donors/management-cancel])]
+      [:dialog {:class "execution-dialog" :aria-labelledby "donor-management-heading" :aria-busy saving? :ref show!
+                :on-cancel (fn [event] (.preventDefault event) (when-not saving? (cancel!)))}
+       [:h3 {:id "donor-management-heading"} (if merge? "Połącz z innym profilem" "Archiwizuj profil")]
+       (if merge?
+         [:<> [target-search (:profile card) dialog] [merge-summary card]]
+         [:p "Profil zniknie z domyślnej listy aktywnych darczyńców. Wpłaty i historia zmian pozostaną przy tym profilu."])
+       (when error
+         [:div {:role "alert"}
+          [:p (case error
+                :conflict "Dane profilu się zmieniły. Wczytaj aktualną kartę i porównaj profile ponownie."
+                :uncertain "Nie udało się potwierdzić zapisu. Wczytaj aktualną kartę przed ponowną próbą."
+                :not-found "Nie znaleziono profilu. Wczytaj aktualną kartę."
+                "Nie udało się zapisać operacji. Sprawdź wybrane dane.")]
+          (when (= :blocked status)
+            [:button {:type "button" :on-click #(rf/dispatch [:donors/card-reload])} "Wczytaj aktualną kartę"])])
+       (when saving? [:p {:role "status"} "Zapisywanie zmian…"])
+       [:button {:type "button" :data-initial-focus true :disabled saving? :on-click cancel!} "Anuluj"]
+       [:button {:type "button" :disabled (or (not= :idle status) (nil? (management/input card)))
+                 :on-click #(rf/dispatch [:donors/management-save csrf])}
+        (if merge? "Potwierdź połączenie" "Potwierdź archiwizację")]])
+    (finally
+      (when-let [node @element] (when (.-open node) (.close node)))
+      (js/requestAnimationFrame
+       (fn []
+         (if (and opener (.-isConnected opener))
+           (.focus opener)
+           (some-> (.getElementById js/document "donor-detail-heading") .focus)))))))
+
 (defn card [state refresh-session csrf]
   (let [profile (:profile state)
         saving? (= :saving (:save-status state))]
@@ -135,7 +230,8 @@
      [:button {:type "button" :disabled saving?
                :on-click #(location/open! nil)} "Wróć do listy"]
      [:h2 {:id "donor-detail-heading" :tab-index -1 :ref focus-heading} (or (:name profile) "Karta darczyńcy")]
-     (when (= :saved (:notice state)) [:p {:role "status"} "Zapisano zmiany."])
+     (when-let [notice (get {:saved "Zapisano zmiany." :merged "Profile zostały połączone." :archived "Profil został zarchiwizowany."} (:notice state))]
+       [:p {:role "status"} notice])
      (cond
        (= :loading (:status state)) [:p {:role "status"} "Pobieranie danych darczyńcy…"]
        (nil? profile) [read-error (get-in state [:payments :error]) #(refresh! state) refresh-session]
@@ -151,5 +247,10 @@
         (if (:editing? state) [edit-form state csrf]
             [:button {:type "button" :on-click #(rf/dispatch [:donors/edit-start])} "Edytuj dane"])
         [:button {:type "button" :disabled saving? :on-click #(refresh! state)} "Odśwież kartę"]
+        (when (and (:is-active profile) (not (:editing? state)))
+          [:<>
+           [:button {:type "button" :disabled saving? :on-click #(rf/dispatch [:donors/management-open :archive])} "Archiwizuj profil"]
+           [:button {:type "button" :disabled saving? :on-click #(rf/dispatch [:donors/management-open :merge])} "Połącz z innym profilem"]])
+        (when (:management state) [management-dialog state csrf])
         [payment-history state refresh-session]
         [change-history state refresh-session]])]))

@@ -1,12 +1,15 @@
 (ns alma-spei.ui.imports.automatic-views
-  (:require [alma-spei.ui.imports.review-location :as location]
+  (:require [alma-spei.common.contracts.reconciliation :as contract]
+            [alma-spei.ui.display :as display]
             [alma-spei.ui.imports.decision-views :as decisions]
-            [alma-spei.ui.imports.views :as views]
+            [alma-spei.ui.imports.review-location :as location]
             [re-frame.core :as rf]
             [reagent.core :as r]))
 
-(def reasons {"sender-format" "Nie można pewnie odczytać nazwy i adresu nadawcy."
+(def reasons {"stale-row-duplicate" "Zachowywany wiersz się zmienił. Wskaż go ponownie."
+              "sender-format" "Nie można pewnie odczytać nazwy i adresu nadawcy."
               "identity-ambiguity" "Dane pasują do kilku profili lub różnią się od danych w bazie."
+              contract/archived-identity-match "Pełna nazwa i adres pasują wyłącznie do profili archiwalnych."
               "donor-type" "Nowy darczyńca wymaga określenia typu: osoba, firma lub organizacja."
               "payment-ambiguity" "Możliwa powtórzona wpłata. Sama data i kwota nie wystarczają do jej pominięcia."
               "invalid-row" "Błędy w danych źródłowych — popraw plik."
@@ -44,14 +47,14 @@
          ^{:key (str (:worksheet-index row) ":" (:row-number row))}
          [:article {:class "exception-card"}
           [:div [:strong (get-in row [:payload :sender])]
-           [:p (str (get-in row [:payload :date]) " · " (views/money (get-in row [:payload :amount])) " " (:currency policy))]]
+           [:p (str (or (display/calendar-date (get-in row [:payload :date])) "—") " · " (display/amount (get-in row [:payload :amount])) " " (:currency policy))]]
           [:div [:strong (:name donor)]
            [:p (str (:street donor) ", " (:postal-code donor) " " (:city donor))]]])
        (for [{:keys [row reason]} exceptions]
          ^{:key (str (:worksheet-index row) ":" (:row-number row))}
          [:article {:class "exception-card"}
           [:div [:strong (get-in row [:payload :sender])]
-           [:p (str (get-in row [:payload :date]) " · " (or (views/money (get-in row [:payload :amount])) (get-in row [:payload :source-amount])) " " (:currency policy))]
+           [:p (str (or (display/calendar-date (get-in row [:payload :date])) "—") " · " (or (display/amount (get-in row [:payload :amount])) "—") " " (:currency policy))]
            [:p (get reasons reason (get reasons "manual-review"))]]
           [:button {:type "button" :disabled busy?
                     :on-click #(location/open! {:batch-id (:id batch) :offset offset
@@ -69,7 +72,7 @@
         preview (:preview state)]
     [:section {:class "automatic-summary" :aria-busy busy?}
      [:div {:class "review-batch-bar"} [:strong (get-in state [:work :batch :original-filename])]
-      [:button {:type "button" :class "button-quiet" :disabled busy? :on-click #(rf/dispatch [:decision/automatic-report 0 (:queue data)])} "Odśwież analizę"]]
+      [:button {:type "button" :class "button-quiet" :disabled busy? :on-click #(rf/dispatch [:decision/automatic-report 0 (:queue data)])} "Odśwież wyniki"]]
      (when busy? [:p {:role "status"} "Dopasowywanie darczyńców i sprawdzanie wpłat…"])
      (when error [:div {:role "alert"} [:p (get decisions/errors error "Nie udało się odczytać analizy.")]
                   [:p "Jeśli wynik jest nieznany, odśwież analizę. Nie powtarzamy zapisu automatycznie."]])
@@ -81,12 +84,12 @@
          (for [[field label] [[:matched "Dopasowane przelewy"] [:new-donors "Nowi darczyńcy"] [:new-payments "Nowe wpłaty"]
                               [:duplicates "Potwierdzone duplikaty"] [:exceptions "Do wyjaśnienia"]]]
            ^{:key field} [:div [:dt label] [:dd (get counts field)]])]
-        (for [total (:totals data)] ^{:key (:currency total)} [:p {:class "automatic-total"} "Do dodania: " [:strong (views/money (:amount total)) " " (:currency total)]])
+        (for [total (:totals data)] ^{:key (:currency total)} [:p {:class "automatic-total"} "Do dodania: " [:strong (display/amount (:amount total)) " " (:currency total)]])
         (if (:ready data)
           [:div {:class "next-step-card"}
            [:div [:h3 "Wszystko gotowe do zatwierdzenia"] [:p "Sprawdź pełną listę planowanych zmian. Zapis nastąpi dopiero po Twoim zatwierdzeniu."]]
            [:button {:type "button" :class "button-primary" :disabled (or busy? (= :loading (:status preview)))
                      :on-click #(rf/dispatch [:decision/automatic-preview csrf])} "Sprawdź zmiany i zatwierdź"]]
-          [:button {:type "button" :disabled busy? :on-click #(rf/dispatch [:decision/automatic-run csrf (:policy data)])} "Odśwież automatyczne dopasowania"])
+          [:button {:type "button" :disabled busy? :on-click #(rf/dispatch [:decision/automatic-run csrf (:policy data)])} "Uruchom dopasowanie ponownie"])
         [queue-panel data busy?]
         [decisions/error-text preview]])]))

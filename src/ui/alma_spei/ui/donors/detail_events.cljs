@@ -116,6 +116,11 @@
                        (update-in [:donors :detail] assoc :save-id id :save-status :saving :save-error nil :field-errors [] :notice nil))
                :donors/card-save {:id (:id card) :request-id id :input input :csrf csrf}}))))
 
+(defn refresh-after-save [db id notice]
+  (let [refreshed (read-card db id notice)
+        listed (list-events/load-page (:db refreshed))]
+    {:db (:db listed) :fx (conj (:fx refreshed) [:donors/request (:donors/request listed)])}))
+
 (defn saved [db [_ request-id {:keys [data error errors]}]]
   (let [card (get-in db [:donors :detail])]
     (cond
@@ -123,9 +128,7 @@
       (#{:unauthenticated :forbidden} error) {:db (list-events/session-failure db error)}
       error {:db (update-in db [:donors :detail] assoc :save-status (case error :conflict :conflict :uncertain :uncertain :idle)
                             :save-error error :field-errors (or errors []))}
-      :else (let [refreshed (read-card db (get-in data [:donor :id]) :saved)
-                  listed (list-events/load-page (:db refreshed))]
-              {:db (:db listed) :fx (conj (:fx refreshed) [:donors/request (:donors/request listed)])}))))
+      :else (refresh-after-save db (get-in data [:donor :id]) :saved))))
 
 (doseq [[id handler] [[:donors/select select-donor] [:donors/back back] [:donors/card-reload reload-card]
                       [:donors/card-loaded read-result] [:donors/card-page page-changed] [:donors/card-retry retry-read]

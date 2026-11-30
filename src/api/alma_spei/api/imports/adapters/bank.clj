@@ -6,8 +6,8 @@
   (:import [java.time LocalDate]
            [java.time.format DateTimeFormatter ResolverStyle]))
 
-(def parse-version "bank-parser-v1")
-(def mapping-version "bank-four-columns-v1")
+(def parse-version "bank-parser-v2")
+(def mapping-version "bank-four-columns-v2")
 (def date-formats (mapv #(-> (DateTimeFormatter/ofPattern %) (.withResolverStyle ResolverStyle/STRICT))
                         ["uuuu-MM-dd" "dd.MM.uuuu"]))
 (defn text-date [value]
@@ -34,7 +34,10 @@
         (.toPlainString n)))
     (catch Exception _ nil)))
 
-(defn normalize-row [number cells epoch]
+(defn ambiguous-csv-amount? [value]
+  (boolean (re-matches #"[+-]?[1-9][0-9]{0,2}\.[0-9]{3}" value)))
+
+(defn normalize-row [number cells epoch source-format]
   (when (> number limits/rows) (limits/reject! 413 "resource-limit"))
   (when (> (count cells) 4) (limits/reject! "invalid-structure"))
   (doseq [cell cells]
@@ -47,21 +50,29 @@
             parsed-date (if (= "n" (:type date-cell))
                           (when (:date? date-cell) (numeric-date date epoch))
                           (text-date date))
-            parsed-amount (when (contains? #{nil "n" "s" "inlineStr" "str"} (:type (get cells 3))) (if (= "n" (:type (get cells 3))) (numeric-amount money) (amount money)))
+            amount-type (:type (get cells 3))
+            ambiguous? (and (= :csv source-format) (ambiguous-csv-amount? money))
+            parsed-amount (when (and (not ambiguous?) (contains? #{nil "n" "s" "inlineStr" "str"} amount-type))
+                            (if (= "n" amount-type) (numeric-amount money) (amount money)))
             codes (cond-> []
                     (nil? parsed-date) (conj "invalid-date")
                     (str/blank? sender) (conj "missing-sender")
                     (not (contains? #{nil "s" "inlineStr" "str"} (:type (get cells 1)))) (conj "invalid-sender")
                     (not (contains? #{nil "s" "inlineStr" "str"} (:type (get cells 2)))) (conj "invalid-description")
-                    (nil? parsed-amount) (conj "invalid-amount"))]
+                    (nil? parsed-amount) (conj (if ambiguous? "ambiguous-amount" "invalid-amount")))]
         {:worksheet-index 1 :row-number number
          :payload {:date parsed-date :sender sender :description description :amount parsed-amount :currency nil
                    :source-date date :source-amount money}
          :validation-state (if (seq codes) "invalid" "valid") :validation-codes codes}))))
 
-(defn collect-rows [entries epoch]
+(defn collect-rows [entries epoch source-format]
   (reduce (fn [result [number cells]]
-            (if-let [row (normalize-row number cells epoch)]
+            (when (and (= :csv source-format) (<= number limits/rows) (> (count cells) 4))
+              (throw (ex-info "Invalid bank CSV column count"
+                              {:status 400 :code "invalid-structure" :failure-code "invalid-structure"
+                               :public-message "Wiersz CSV ma nieprawidłową liczbę kolumn."
+                               :columns {:row number :expected 4 :actual (count cells)}})))
+            (if-let [row (normalize-row number cells epoch source-format)]
               (update result :rows conj row)
               (update result :skipped-empty-rows inc)))
           {:rows [] :skipped-empty-rows 0} entries))
@@ -69,8 +80,8 @@
 (defn parse! [file extension separator]
   (try
     (let [result (case extension
-                   "csv" (csv/with-rows file separator #(collect-rows % false))
-                   "xlsx" (let [{:keys [rows epoch]} (xlsx/read-rows file)] (collect-rows rows epoch))
+                   "csv" (csv/with-rows file separator #(collect-rows % false :csv))
+                   "xlsx" (let [{:keys [rows epoch]} (xlsx/read-rows file)] (collect-rows rows epoch :xlsx))
                    (limits/reject! 415 "unsupported-format"))]
       (when (empty? (:rows result)) (limits/reject! "invalid-structure"))
       result)
