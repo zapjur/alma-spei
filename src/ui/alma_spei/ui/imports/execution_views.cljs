@@ -144,7 +144,7 @@
              (when (and return-focus (.-isConnected return-focus)) (.focus return-focus)))))
 (defn applied-item [item undone?]
   (let [snapshot (:snapshot item) profile (:donor snapshot) payment (:payment snapshot)
-        payload (if payment (assoc payment :target-label (:name profile) :target-id (:id profile)) {:profile profile})]
+        payload (if payment (merge payment (select-keys snapshot [:duplicate-of :evidence]) {:target-label (:name profile) :target-id (:id profile)}) {:profile profile})]
     [:div
      [decisions/preview-item {:ordinal (:ordinal item) :kind (:kind item) :worksheet-index (:worksheet-index item) :row-number (:row-number item) :payload payload}]
      (when (:reversed item) [:p "Wpłata wycofana z aktywnej historii; oryginalny zapis zachowano."])

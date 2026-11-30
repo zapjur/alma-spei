@@ -26,7 +26,7 @@
   (donors/one tx ["INSERT INTO donations(id,donor_id,amount,currency,received_on,created_by,import_batch_id) VALUES (?,?,?,?,?,?,?) RETURNING *"
                   (UUID/randomUUID) donor (bigdec (:amount payload)) (:currency payload) (LocalDate/parse (:received-on payload)) actor batch]))
 (defn apply-items! [tx batch actor commit preview items]
-  (let [proposals (atom {})]
+  (let [proposals (atom {}) kept-payments (atom {})]
     (doseq [item items]
       (let [{:keys [kind payload]} item
             target (some-> (:target-id item) decisions/uuid!)
@@ -35,14 +35,22 @@
                     "existing-donor-reference" (donors/find-donor tx target false)
                     (if (= "new-proposal" (:target-kind payload)) (get @proposals (:target-id payload))
                         (donors/find-donor tx (decisions/uuid! (:target-id payload)) false)))
+            reference (:duplicate-of payload)
             payment (case kind
-                      "new-payment" (create-payment! tx batch actor (:id donor) payload)
-                      "duplicate-reference" (donors/one tx ["SELECT * FROM active_donations WHERE id=?" (decisions/uuid! (:donation-id payload))]) nil)
-            snapshot (if payment {:donor (donor-service/public-donor donor)
-                                  :payment {:id (str (:id payment)) :donor-id (str (:donor-id payment)) :version (:version payment)
-                                            :amount (.toPlainString ^java.math.BigDecimal (:amount payment)) :currency (:currency payment)
-                                            :received-on (str (:received-on payment)) :import-batch-id (some-> (:import-batch-id payment) str)}}
-                         {:donor (donor-service/public-donor donor)})]
+                      "new-payment" (let [row (create-payment! tx batch actor (:id donor) payload)]
+                                      (swap! kept-payments assoc [(:worksheet-index item) (:row-number item)] row)
+                                      row)
+                      "duplicate-reference" (if reference
+                                              (or (get @kept-payments ((juxt :worksheet :row) reference))
+                                                  (throw (ex-info "Missing kept payment in approved plan" {})))
+                                              (donors/one tx ["SELECT * FROM active_donations WHERE id=?" (decisions/uuid! (:donation-id payload))]))
+                      nil)
+            snapshot (cond-> (if payment {:donor (donor-service/public-donor donor)
+                                          :payment {:id (str (:id payment)) :donor-id (str (:donor-id payment)) :version (:version payment)
+                                                    :amount (.toPlainString ^java.math.BigDecimal (:amount payment)) :currency (:currency payment)
+                                                    :received-on (str (:received-on payment)) :import-batch-id (some-> (:import-batch-id payment) str)}}
+                                 {:donor (donor-service/public-donor donor)})
+                       reference (assoc :duplicate-of reference :evidence (:evidence payload)))]
         (repository/insert-item! tx (merge (select-keys item [:ordinal :kind :worksheet-index :row-number])
                                            {:batch-id batch :commit-id commit :preview-id preview :donor-id (:id donor)
                                             :donation-id (:id payment) :proposal-id (when (= kind "new-donor") target)

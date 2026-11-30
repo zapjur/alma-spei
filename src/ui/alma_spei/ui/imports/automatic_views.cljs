@@ -4,7 +4,8 @@
             [re-frame.core :as rf]
             [reagent.core :as r]))
 
-(def reasons {"sender-format" "Nie można pewnie odczytać nazwy i adresu nadawcy."
+(def reasons {"stale-row-duplicate" "Zachowywany wiersz się zmienił. Wskaż go ponownie."
+              "sender-format" "Nie można pewnie odczytać nazwy i adresu nadawcy."
               "identity-ambiguity" "Dane pasują do kilku profili lub różnią się od danych w bazie."
               "donor-type" "Nowy darczyńca wymaga określenia typu: osoba, firma lub organizacja."
               "payment-ambiguity" "Możliwa powtórzona wpłata. Sama data i kwota nie wystarczają do jej pominięcia."
