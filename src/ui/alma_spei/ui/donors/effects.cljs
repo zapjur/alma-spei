@@ -11,8 +11,8 @@
                            :when (and (some? value) (not= "" value))]
                        (str (name field) "=" (js/encodeURIComponent (str value)))))))
 
-(defn request! [fetch-fn dispatch {:keys [request-id query]}]
-  (let [reply #(dispatch [:donors/loaded request-id %])]
+(defn request! [fetch-fn dispatch {:keys [request-id query result-event] :or {result-event :donors/loaded}}]
+  (let [reply #(dispatch [result-event request-id %])]
     (-> (fetch-fn (request-url query)
                   #js {:method "GET" :credentials "same-origin" :cache "no-store"
                        :headers #js {"Accept" "application/json"}})

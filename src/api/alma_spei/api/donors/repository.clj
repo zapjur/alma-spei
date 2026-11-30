@@ -30,6 +30,20 @@
   (one tx (into ["UPDATE donors SET entity_type=?,name=?,first_name=?,street=?,postal_code=?,city=?,province=?,updated_by=?,updated_at=now(),version=version+1 WHERE id=? RETURNING *"]
                 (concat (map profile profile-fields) [actor id]))))
 
+(defn archive! [tx id actor]
+  (one tx ["UPDATE donors SET is_active=false,version=version+1,updated_by=?,updated_at=now() WHERE id=? RETURNING *"
+           actor id]))
+
+(defn record-merge! [tx source target source-event target-event]
+  (query tx ["INSERT INTO donor_merges(source_donor_id,target_donor_id,source_event_id,target_event_id) VALUES (?,?,?,?)"
+             source target source-event target-event]))
+
+(defn move-payments! [tx source target]
+  (:total (one tx ["WITH moved AS (UPDATE donations SET donor_id=?,version=version+1 WHERE donor_id=? RETURNING id),
+                   logged AS (INSERT INTO donor_merge_payments(source_donor_id,donation_id) SELECT ?,id FROM moved RETURNING donation_id)
+                   SELECT count(*) AS total FROM logged"
+                   target source source])))
+
 (defn payments [tx id limit offset]
   {:donations (query tx ["SELECT id,amount,currency,received_on FROM active_donations WHERE donor_id=? ORDER BY received_on DESC,id ASC LIMIT ? OFFSET ?" id limit offset])
    :total (:total (one tx ["SELECT count(*) AS total FROM active_donations WHERE donor_id=?" id]))})
