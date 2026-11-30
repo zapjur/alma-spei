@@ -3,6 +3,7 @@
             [alma-spei.ui.imports.effects]
             [alma-spei.ui.imports.events :as events]
             [clojure.string :as str]
+            [goog.object :as object]
             [re-frame.core :as rf]
             [reagent.core :as r]))
 
@@ -13,7 +14,7 @@
    :too-large "Przekroczono limit pliku lub jego zawartości. Wybierz mniejszy plik."
    :empty-file "Wybrany plik jest pusty."
    :validation "Sprawdź wybrany plik i ustawienia przesyłania."
-   :invalid-file "Nie można odczytać pliku. Sprawdź układ czterech kolumn, daty i kwoty. Formuły nie są obsługiwane."
+   :invalid-file "Nie można odczytać pliku. Sprawdź układ kolumn podany dla wybranego typu dokumentu. Formuły nie są obsługiwane."
    :duplicate "Ten plik został już przesłany, także jeśli wcześniej miał inną nazwę. Kolejny import nie został utworzony."
    :retry-conflict "Nie można ponowić tego importu. Jego stan mógł się zmienić albo wybrano inny plik. Sprawdź stan importu."
    :busy "Trwa przetwarzanie innego importu. Spróbuj przesłać plik później."
@@ -32,31 +33,49 @@
 (defn money [value] (some-> value (str/replace "." ",")))
 (defn file-description [file] (when file {:name (.-name file) :size (.-size file)}))
 
+(def source-labels [["bank" "Wyciąg bankowy"] ["master" "Baza główna"] ["tax" "Wykaz 1,5%"]])
+
+(defn format-help [source]
+  [:details {:class "format-help" :open true}
+   [:summary "Jak przygotować plik?"]
+   (case source
+     "master" [:p "Nagłówek w wierszu 1. Kolumny A–F zawierają pełną nazwę, ulicę, kod pocztowy, miejscowość, województwo i płeć. G–K zawierają lata 2021–2025, a L–X pozostałe obserwacje. Kolumna Y zawiera sumę. Prześlij kopię z samymi wartościami."]
+     "tax" [:p "Nagłówek w wierszu 3, dane od wiersza 4. Kolumny A–I zawierają kolejno numer, imię, nazwisko i adres podatnika, imię, nazwisko i adres małżonka, cel szczegółowy oraz przekazaną kwotę. Dane osobowe mogą pozostać puste."]
+     [:p "Cztery kolumny bez nagłówka: data, nadawca i adres, opis, kwota. Daty RRRR-MM-DD lub DD.MM.RRRR. Kwoty bez separatorów tysięcy."])
+   [:p "XLSX: jeden arkusz, bez formuł. CSV: kodowanie UTF-8. Przy przecinku jako separatorze kolumn ujmij kwotę z przecinkiem w cudzysłów."]])
+
 (defn upload-form [state csrf]
   (r/with-let [confirmed (r/atom false) policy (r/atom {:currency "" :new-donor-type nil})]
-    (let [retry? (contains? #{:failed :retry-ready} (:status state)) busy? (= :uploading (:status state))
+    (let [retry-only? (= :retry-ready (:status state))
+          retry-available? (events/retry-available? state)
+          busy? (= :uploading (:status state))
+          source (:source state) bank? (= "bank" source)
           file (:file state) selectable? (events/selectable? state)]
-      [:form {:class "import-form" :aria-label "Przesyłanie pliku bankowego"
+      [:form {:class "import-form" :aria-label "Przesyłanie pliku"
               :on-submit (fn [event]
                            (.preventDefault event)
                            (let [input (.namedItem (.. event -currentTarget -elements) "file")
-                                 selected (aget (.-files input) 0)]
-                             (rf/dispatch [:imports/start selected csrf retry? @confirmed @policy])))}
-       [:h3 "Wybierz plik z przelewami"]
+                                 selected (aget (.-files input) 0)
+                                 retry? (or retry-only? (= "retry" (some-> (or (object/get event "nativeEvent") event) (object/get "submitter") (object/get "value"))))]
+                             (rf/dispatch [:imports/start selected csrf retry? @confirmed (when bank? @policy)])))}
+       [:h3 "Wybierz dokument"]
+       [:label {:for "import-source"} "Typ dokumentu"
+        [:select {:id "import-source" :value source :disabled (or busy? retry-only?)
+                  :on-change (fn [event]
+                               (reset! confirmed false)
+                               (rf/dispatch [:imports/choose-source (.. event -target -value)]))}
+         (for [[value label] source-labels]
+           ^{:key value} [:option {:value value} label])]]
        [:p {:class "form-intro"} "Zaczniemy od sprawdzenia pliku. Dane w bazie zmienią się dopiero po Twoim zatwierdzeniu."]
-       [:label {:for "import-file" :class "file-picker"} [:span "Plik bankowy (CSV lub XLSX)"]
+       [:label {:for "import-file" :class "file-picker"} [:span "Plik (CSV lub XLSX)"]
         [:input {:id "import-file" :name "file" :type "file" :accept ".csv,.xlsx" :required true :disabled busy?
                  :aria-describedby "import-file-help"
                  :aria-invalid (boolean (:error state))
                  :on-change (fn [event]
                               (reset! confirmed false)
                               (rf/dispatch [:imports/choose-file (file-description (aget (.. event -target -files) 0))]))}]]
-       [:p {:id "import-file-help" :class "field-help"} "CSV lub XLSX · do 5 MiB · bez nagłówka"]
-       [:details {:class "format-help"}
-        [:summary "Jak przygotować plik?"]
-        [:p "Cztery kolumny w tej kolejności: data, nadawca i adres, opis, kwota. Nie dodawaj wiersza z nazwami kolumn."]
-        [:p "XLSX: jeden arkusz, bez formuł. CSV: kodowanie UTF-8, daty RRRR-MM-DD lub DD.MM.RRRR, kwoty bez separatorów tysięcy."]
-        [:p "Przy przecinku jako separatorze kolumn ujmij kwotę z przecinkiem w cudzysłów."]]
+       [:p {:id "import-file-help" :class "field-help"} "CSV lub XLSX · do 5 MiB"]
+       [format-help source]
        (when file [:p {:class "selected-file"} [:strong "Wybrany plik: "] (:name file)])
        (when (events/csv? file)
          [:label {:for "import-separator"} "Separator kolumn CSV"
@@ -65,25 +84,34 @@
            [:option {:value ""} "Wybierz separator"]
            [:option {:value ";"} "Średnik (;)"]
            [:option {:value ","} "Przecinek (,)"]]])
-       [:fieldset {:class "file-policy" :disabled busy?}
-        [:legend "Ustawienia źródła — raz dla całego pliku"]
-        [:label {:for "import-currency"} "Waluta przelewów"
-         [:input {:id "import-currency" :required true :pattern "[A-Z]{3}" :max-length 3 :placeholder "np. PLN"
-                  :value (:currency @policy) :on-change #(swap! policy assoc :currency (str/upper-case (.. % -target -value)))}]]
-        [:label {:for "import-donor-type"} "Typ nowych darczyńców, jeśli jest znany dla tego pliku"
-         [:select {:id "import-donor-type" :value (or (:new-donor-type @policy) "")
-                   :on-change #(swap! policy assoc :new-donor-type (not-empty (.. % -target -value)))}
-          [:option {:value ""} "Nie wiem — zapytaj tylko przy nowych darczyńcach"]
-          [:option {:value "individual"} "Osoby"] [:option {:value "business"} "Firmy"] [:option {:value "organization"} "Organizacje"]]]
-        [:p {:class "field-help"} "Potwierdzasz walutę w źródle. Typ dotyczy tylko nowych profili; nie zmienia istniejących. Brak typu nie blokuje dopasowania istniejących darczyńców."]]
-       (when retry? [:p "Ponownie wybierz ten sam plik i potwierdź analizę. Serwer sprawdzi zgodność zawartości."])
-       (when retry?
-         [:label {:class "import-confirmation"}
-          [:input {:type "checkbox" :checked @confirmed :disabled busy?
-                   :on-change #(reset! confirmed (.. % -target -checked))}]
-          " Potwierdzam ponowną analizę tego samego pliku. Poprzednia próba pozostanie w historii."])
-       [:button {:type "submit" :class "button-primary" :disabled (or busy? (not selectable?) (and retry? (not @confirmed)))}
-        (if retry? "Ponów analizę tego samego pliku" "Prześlij i dopasuj automatycznie")]])))
+       (when bank?
+         [:fieldset {:class "file-policy" :disabled busy?}
+          [:legend "Ustawienia źródła — raz dla całego pliku"]
+          [:label {:for "import-currency"} "Waluta przelewów"
+           [:input {:id "import-currency" :required true :pattern "[A-Z]{3}" :max-length 3 :placeholder "np. PLN"
+                    :value (:currency @policy) :on-change #(swap! policy assoc :currency (str/upper-case (.. % -target -value)))}]]
+          [:label {:for "import-donor-type"} "Typ nowych darczyńców, jeśli jest znany dla tego pliku"
+           [:select {:id "import-donor-type" :value (or (:new-donor-type @policy) "")
+                     :on-change #(swap! policy assoc :new-donor-type (not-empty (.. % -target -value)))}
+            [:option {:value ""} "Nie wiem — zapytaj tylko przy nowych darczyńcach"]
+            [:option {:value "individual"} "Osoby"] [:option {:value "business"} "Firmy"] [:option {:value "organization"} "Organizacje"]]]
+          [:p {:class "field-help"} "Potwierdzasz walutę w źródle. Typ dotyczy tylko nowych profili; nie zmienia istniejących. Brak typu nie blokuje dopasowania istniejących darczyńców."]])
+       (when (= :failed (:status state))
+         [:p "Poprawiony plik możesz przesłać jako nowy import, także pod tą samą nazwą."])
+       (when-not retry-only?
+         [:button {:type "submit" :value "new" :class "button-primary" :disabled (or busy? (not selectable?))}
+          (cond
+            (= :failed (:status state)) "Prześlij jako nowy import"
+            bank? "Prześlij i dopasuj automatycznie"
+            :else "Prześlij i sprawdź plik")])
+       (when retry-available?
+         [:div
+          [:label {:class "import-confirmation"}
+           [:input {:type "checkbox" :checked @confirmed :disabled busy?
+                    :on-change #(reset! confirmed (.. % -target -checked))}]
+           " Potwierdzam ponowną analizę pliku o identycznej zawartości."]
+          [:button {:type "submit" :value "retry" :disabled (or busy? (not selectable?) (not @confirmed))}
+           "Ponów analizę tego samego pliku"]])])))
 
 (defn progress-panel [{:keys [progress sent?]}]
   [:div {:role "status" :aria-live "polite" :class "import-progress"}
@@ -107,30 +135,49 @@
    (when (and (:invalid-rows batch) (pos? (:invalid-rows batch)))
      [:p {:role "status"} "Wiersze z błędami pozostają w raporcie. Wymagają wyjaśnienia przed zatwierdzeniem importu."])])
 
-(defn report-table [{:keys [rows status]}]
-  [:<>
-   [:p {:id "import-scroll-help" :class "import-table-hint"} "Przewiń tabelę w bok, aby zobaczyć wszystkie kolumny."]
-   [:div {:class "import-table-scroll" :tab-index 0 :role "region" :aria-label "Raport wierszy importu" :aria-describedby "import-scroll-help"}
-    [:table {:class "import-table"}
-     [:caption "Wszystkie wiersze z danymi, także niepoprawne"]
-     [:thead [:tr (for [label ["Arkusz / wiersz" "Data" "Nadawca i adres" "Opis" "Kwota" "Waluta" "Weryfikacja formatu"]]
-                    ^{:key label} [:th {:scope "col"} label])]]
-     [:tbody
-      (for [{:keys [worksheet-index row-number payload validation-state errors]} rows]
-        ^{:key (str worksheet-index ":" row-number)}
-        [:tr {:class (when (= "invalid" validation-state) "import-invalid")}
-         [:th {:scope "row"} (str worksheet-index " / " row-number)]
-         [:td (display-value (or (:date payload) (:source-date payload)))]
-         [:td (display-value (:sender payload))]
-         [:td (display-value (:description payload))]
-         [:td {:class "import-amount"} (display-value (if (:amount payload) (money (:amount payload)) (:source-amount payload)))]
-         [:td "Nieustalona"]
-         [:td (if (= "valid" validation-state) "Poprawny format"
-                  [:ul (if (seq errors)
-                         (for [[index error] (map-indexed vector errors)]
-                           ^{:key index} [:li (get contract/row-messages (:code error) "Nieprawidłowe dane wiersza.")])
-                         [:li "Nieprawidłowe dane wiersza."])])]])
-      (when (empty? rows) [:tr [:td {:col-span 7} (if (= :loading status) "Pobieranie wierszy…" "Brak wierszy na tej stronie.")]])]]]])
+(defn subject-text [subject]
+  (display-value (str/join ", " (remove str/blank? [(str/join " " (keep subject [:first-name :surname])) (:address subject)]))))
+
+(defn observations-text [observations]
+  (display-value (str/join ", " (map (fn [{:keys [column year value]}]
+                                       (str (or year (str "Kolumna " column)) ": " value))
+                                     observations))))
+
+(defn report-columns [source]
+  (case source
+    "master" [["Pełna nazwa" :name] ["Ulica" :street] ["Kod pocztowy" :postal-code] ["Miejscowość" :city]
+              ["Województwo" :province] ["Płeć" :gender] ["Obserwacje źródłowe" #(observations-text (:observations %))]]
+    "tax" [["Podatnik" #(if (or (:taxpayer %) (:spouse %)) (subject-text (or (:taxpayer %) {})) "Wpis anonimowy")]
+           ["Małżonek" #(subject-text (or (:spouse %) {}))]
+           ["Cel szczegółowy" :purpose] ["Kwota przekazana" #(money (:amount %))]]
+    [["Data" #(or (:date %) (:source-date %))] ["Nadawca i adres" :sender] ["Opis" :description]
+     ["Kwota" #(if (:amount %) (money (:amount %)) (:source-amount %))]
+     ["Waluta" (constantly "Nieustalona")]]))
+
+(defn report-table [{:keys [rows status source batch]}]
+  (let [columns (report-columns (or (:source-type batch) source))]
+    [:<>
+     [:p {:id "import-scroll-help" :class "import-table-hint"} "Przewiń tabelę w bok, aby zobaczyć wszystkie kolumny."]
+     [:div {:class "import-table-scroll" :tab-index 0 :role "region" :aria-label "Raport wierszy importu" :aria-describedby "import-scroll-help"}
+      [:table {:class "import-table"}
+       [:caption "Wszystkie wiersze z danymi, także niepoprawne"]
+       [:thead [:tr [:th {:scope "col"} "Arkusz / wiersz"]
+                (for [[label] columns] ^{:key label} [:th {:scope "col"} label])
+                [:th {:scope "col"} "Weryfikacja formatu"]]]
+       [:tbody
+        (for [{:keys [worksheet-index row-number payload validation-state errors]} rows]
+          ^{:key (str worksheet-index ":" row-number)}
+          [:tr {:class (when (= "invalid" validation-state) "import-invalid")}
+           [:th {:scope "row"} (str worksheet-index " / " row-number)]
+           (for [[label value] columns]
+             ^{:key label} [:td (display-value (value payload))])
+           [:td (if (= "valid" validation-state) "Poprawny format"
+                    [:ul (if (seq errors)
+                           (for [[index error] (map-indexed vector errors)]
+                             ^{:key index} [:li (get contract/row-messages (:code error) "Nieprawidłowe dane wiersza.")])
+                           [:li "Nieprawidłowe dane wiersza."])])]])
+        (when (empty? rows)
+          [:tr [:td {:col-span (+ 2 (count columns))} (if (= :loading status) "Pobieranie wierszy…" "Brak wierszy na tej stronie.")]])]]]]))
 
 (defn pagination [{:keys [status offset limit total rows]}]
   [:nav {:class "import-pagination" :aria-label "Strony raportu importu"}
@@ -142,10 +189,12 @@
    [:button {:type "button" :disabled (not (and (= status :ready) (< (+ offset limit) total)))
              :on-click #(rf/dispatch [:imports/page :next])} "Następne wiersze"]])
 
-(defn import-steps [step]
-  (let [current (if (number? step) step (if step 1 0))]
+(defn import-steps [step & [source]]
+  (let [labels (if (contains? #{"master" "tax"} source) ["Plik" "Sprawdzenie danych"]
+                   ["Plik" "Sprawdzenie danych" "Dopasowanie" "Podsumowanie" "Zatwierdzenie"])
+        current (if (number? step) step (if step 1 0))]
     [:ol {:class "import-steps" :aria-label "Etapy importu"}
-     (for [[index label] (map-indexed vector ["Plik" "Sprawdzenie danych" "Dopasowanie" "Podsumowanie" "Zatwierdzenie"])]
+     (for [[index label] (map-indexed vector labels)]
        ^{:key label}
        [:li {:class (cond (= index current) "step-current" (< index current) "step-complete" :else "step-upcoming")
              :aria-current (when (= index current) "step")}
@@ -153,15 +202,15 @@
 
 (defn panel [refresh-session csrf & [reimport-batch]]
   (r/with-let [_ (rf/dispatch-sync [:imports/open reimport-batch])]
-    (let [{:keys [status error batch batch-id] :as state} @(rf/subscribe [:imports/state])
+    (let [{:keys [status error batch batch-id source] :as state} @(rf/subscribe [:imports/state])
           session-error? (= :session-error status)
           report? (#{:ready :loading :page-error} status)]
       [:section {:class "import-screen" :aria-labelledby "import-heading" :aria-busy (boolean (events/active? state))}
        [:header {:class "page-heading"}
         [:p {:class "eyebrow"} "NOWY IMPORT"]
-        [:h2 {:id "import-heading" :tab-index -1 :ref focus-heading} "Import przelewów"]
-        [:p "Od pliku z banku do sprawdzonych wpłat. Poprowadzimy Cię przez kolejne kroki."]]
-       [import-steps report?]
+        [:h2 {:id "import-heading" :tab-index -1 :ref focus-heading} "Import danych"]
+        [:p "Wybierz typ dokumentu, aby sprawdzić jego zawartość."]]
+       [import-steps report? source]
        [:p {:class "import-development-note"} [:strong "Wersja testowa. "] "Używaj wyłącznie danych syntetycznych."]
        (when error [:div {:role "alert"} [:p (get errors error "Nie udało się przeanalizować pliku.")]
                     (when (= :duplicate error) [:a {:href "#imports/history/0"} "Otwórz historię importów"])])
@@ -169,7 +218,7 @@
          session-error? [:button {:type "button" :on-click refresh-session} "Odśwież sesję"]
          report? [:<>
                   [summary state]
-                  (when (= "review" (:state batch))
+                  (when (and (= "bank" (:source-type batch)) (= "review" (:state batch)))
                     [:div {:class "next-step-card"}
                      [:div [:h3 "Następny krok: dopasuj darczyńców"]
                       [:p "Przejrzyj wiersze i wskaż, do kogo należy każdy przelew. Błędy w danych pozostają widoczne w raporcie."]]

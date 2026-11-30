@@ -157,3 +157,33 @@ observation meanings, month-to-period mapping and tax attribution remain open.
 Import compensation checks for linked tax evidence before archiving a donor
 created by an import. Future adapter writes that link evidence to donors must
 use the existing catalogue lock and check that the donor is active.
+
+## Task #69 donor merge and archive service
+
+Migration `202611290001-donor-merges` records the source and target donor,
+their merge audit events, and the payment IDs transferred. The migration
+refuses rollback once merge history exists.
+
+An explicit merge requires both active profiles' current versions and a
+source-or-target choice for each differing profile field. It archives the
+source, updates the target, and reassigns each payment to the target in one
+transaction. Payment identities, amounts, currency, dates and import
+provenance are retained. The source profile and both audit histories stay
+in the catalogue. Archive alone leaves payments with their existing profile.
+
+The service uses the canonical catalogue lock and the existing revision
+triggers. A merge or archive touching records of the latest import can make
+its undo ineligible. This service does not allocate tax evidence or change
+correspondence membership.
+
+Task #70 exposes merge and archive via `POST /api/donors/:id/merge` and
+`POST /api/donors/:id/archive`. Both require a full staff session, matching
+Origin, and session-bound CSRF. The merge route returns the updated source
+and target profiles and the number of reassigned payments. The archive
+route returns the archived profile.
+
+Task #71 adds the staff merge and archive dialogs to active donor cards.
+Staff search active profiles, choose each differing field, and confirm which
+card stays active. After a merge, the screen opens the retained profile and
+refreshes its payments, history, and the donor list. A stale response requires
+reloading the card before a new confirmation.

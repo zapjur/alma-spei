@@ -80,7 +80,7 @@
     [["/api/auth/session" {:get (route :session contract/session-response)}]
      ["/api/auth/login" {:post (route :login contract/session-response)}]
      ["/api/auth/logout" {:post (route :logout contract/session-response)}]
-     ["/api/auth/password" {:post (route :password contract/session-response)}]
+     ["/api/auth/password" {:post (assoc (route :password contract/session-response) :body-session :limited)}]
      ["/api/accounts" {:get (route :list contract/accounts-response) :post (route :create contract/temporary-response)}]
      ["/api/accounts/:id" {:patch (route :edit contract/account-response)}]
      ["/api/accounts/:id/reset-password" {:post (route :reset contract/temporary-response)}]]))

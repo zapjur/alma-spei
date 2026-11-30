@@ -195,6 +195,7 @@
       (is (= "42501" (try (repository/query (review/ds) [sql]) nil (catch SQLException e (.getSQLState e))))))
     (let [cfg (migrations/migration-config (:migrator database/*database*))]
       (migratus/down cfg 202611300001)
+      (migratus/down cfg 202611290001)
       (migratus/down cfg 202611220001)
       (is (thrown? Exception (migratus/down cfg 202611150002))))
     (is (= 1 (count-of "donation_reversals")))))
@@ -330,6 +331,7 @@
         saved (successful (review/save batch (review/input batch donor)))
         cfg (migrations/migration-config (:migrator database/*database*)) id (UUID/randomUUID)]
     (migratus/down cfg 202611300001)
+    (migratus/down cfg 202611290001)
     (migratus/down cfg 202611220001)
     (migratus/down cfg 202611150002)
     (repository/query (:migrator database/*database*)
@@ -397,4 +399,66 @@
     (let [undo (undo! result)]
       (is (= 409 (:status undo)))
       (is (= [{:code "dependent-records" :entity-id (str donor)}] (get-in undo [:body :blockers])))
+      (is (= 1 (count-of "active_donations"))))))
+
+(deftest protected-mutations-authorize-before-reading-the-request-body
+  (let [id (str (UUID/randomUUID))
+        backup-path (str "/api/imports/" id "/previews/" id "/backup")
+        import-paths ["/api/imports/commit" "/api/imports/undo-last" backup-path]
+        password-path "/api/auth/password"
+        headers (assoc (fixture/headers) "content-type" "application/json")
+        anonymous (assoc headers "cookie" (str "alma-csrf=" (:csrf fixture/*context*)))
+        check-denied (fn [paths request-headers status code]
+                       (doseq [path paths
+                               body-text ["{}" "{" (apply str (repeat 16385 "x"))]]
+                         (let [read-count (atom 0)
+                               body (proxy [java.io.ByteArrayInputStream] [(.getBytes body-text "UTF-8")]
+                                      (readNBytes
+                                        ([n] (swap! read-count inc) (proxy-super readNBytes n))
+                                        ([bytes off len] (swap! read-count inc) (proxy-super readNBytes bytes off len))))
+                               response (review/call :post path nil {:headers request-headers :body body})]
+                           (is (= status (:status response)))
+                           (is (= code (get-in response [:body :code])))
+                           (is (nil? (get-in response [:body :errors])))
+                           (is (zero? @read-count)))))]
+    (check-denied (conj import-paths password-path) anonymous 401 "unauthenticated")
+    (repository/query (review/ds) ["INSERT INTO local_credentials(user_id,password_hash,password_change_required) VALUES (?,'synthetic-unused-hash',true)"
+                                   (:actor fixture/*context*)])
+    (check-denied import-paths headers 403 "password-change-required")
+    (is (= 422 (:status (review/call :post password-path {}))))
+    (is (= "malformed-body"
+           (get-in (review/call :post password-path nil
+                                {:headers headers :body (java.io.ByteArrayInputStream. (.getBytes "{" "UTF-8"))})
+                   [:body :code])))
+    (repository/query (review/ds) ["UPDATE local_credentials SET password_change_required=false"])
+    (doseq [path import-paths]
+      (is (= "validation" (get-in (review/call :post path {}) [:body :code])))
+      (is (= "malformed-body"
+             (get-in (review/call :post path nil
+                                  {:headers headers :body (java.io.ByteArrayInputStream. (.getBytes "{" "UTF-8"))})
+                     [:body :code]))))))
+
+(deftest donor-management-changes-block-undo-of-an-affected-import
+  (let [result (commit! (plan!))
+        donor (str (first (ids "donors")))
+        {:keys [ds token csrf]} fixture/*context*
+        target (:donor (donor-service/execute! ds token :create nil
+                                               {:entity-type "organization" :name "Synthetic Merge Target" :city "Synthetic City"} csrf))
+        merged (call :post (str "/api/donors/" donor "/merge")
+                     {:target-id (:id target) :source-version 1 :target-version 1
+                      :field-choices {:name "target"}})
+        blocked (undo! result)]
+    (is (= 200 (:status merged)))
+    (is (= 1 (get-in merged [:body :moved-donations])))
+    (is (= 409 (:status blocked)))
+    (is (= #{"changed-donor" "changed-payment"} (set (map :code (get-in blocked [:body :blockers])))))
+    (is (= 1 (count-of "active_donations")))))
+
+(deftest archiving-an-import-created-donor-blocks-undo
+  (let [result (commit! (plan!))
+        donor (str (first (ids "donors")))]
+    (is (= 200 (:status (call :post (str "/api/donors/" donor "/archive") {:version 1}))))
+    (let [blocked (undo! result)]
+      (is (= 409 (:status blocked)))
+      (is (= [{:code "changed-donor" :entity-id donor}] (get-in blocked [:body :blockers])))
       (is (= 1 (count-of "active_donations"))))))

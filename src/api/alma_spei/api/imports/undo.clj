@@ -47,12 +47,13 @@
                     (conflict "dependent-records" (:donation-id item))))) payment-items))))))
 (defn archive! [tx actor id]
   (let [before (donors/find-donor tx id false)
-        after (donors/one tx ["UPDATE donors SET is_active=false,version=version+1,updated_by=?,updated_at=now() WHERE id=? RETURNING *" actor id])]
+        after (donors/archive! tx id actor)]
     (audit/record! tx actor id "archive" (audit/changes before after))))
 (defn execute! [ds token csrf input]
-  (imports/validate! contract/undo-input input)
   (jdbc/with-transaction [tx ds]
-    (let [actor (execution/authorize! tx token csrf) batch-id (decisions/uuid! (:batch-id input))]
+    (let [actor (execution/authorize! tx token csrf)
+          _ (imports/validate! contract/undo-input input)
+          batch-id (decisions/uuid! (:batch-id input))]
       (catalog/lock! tx)
       (let [commit (repository/commit-row tx batch-id)]
         (when-not (and commit (= (:commit-id input) (str (:id commit))))
