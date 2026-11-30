@@ -6,7 +6,7 @@
             [re-frame.core :as rf]))
 
 (def maximum-file-size (* 5 1024 1024))
-(def initial-state {:status :idle :separator "" :file nil :rows [] :offset 0 :limit 25 :total 0})
+(def initial-state {:status :idle :source "bank" :separator "" :file nil :rows [] :offset 0 :limit 25 :total 0})
 (defn active? [state] (#{:uploading :loading} (:status state)))
 (defn file-error [{:keys [name size]}]
   (cond
@@ -26,20 +26,34 @@
 (defn choose-file [db [_ file]]
   (if (and (:imports db) (not (active? (:imports db))))
     (update db :imports assoc :file (when file (select-keys file [:name :size])) :error (when file (file-error file))) db))
+(defn choose-source [db [_ source]]
+  (let [state (:imports db)]
+    (if (and (#{:idle :error :failed} (:status state))
+             (validation/valid? contract/source source))
+      (assoc-in db [:imports :source] source)
+      db)))
 (defn separator [db [_ value]]
   (if (and (:imports db) (not (active? (:imports db))) (contains? #{"" "," ";"} value))
     (assoc-in db [:imports :separator] value) db))
+(defn retry-available? [{:keys [source status batch]}]
+  (and (= source (:source-type batch))
+       (or (and (= :failed status) (= "failed" (:state batch)))
+           (and (= :retry-ready status) (= "undone" (:state batch))))))
+
 (defn start [db [_ file csrf retry? confirmed? policy]]
-  (let [state (:imports db) batch (:batch state)]
-    (if (and (#{:idle :error :failed :retry-ready} (:status state)) (selectable? state)
-             file csrf (or (nil? policy) (validation/valid? reconciliation/policy policy))
-             (or (and (not retry?) (nil? batch))
-                 (and retry? confirmed? (or (and (= :failed (:status state)) (= "failed" (:state batch)))
-                                            (and (= :retry-ready (:status state)) (= "undone" (:state batch)))))))
+  (let [{:keys [batch source status] :as state} (:imports db)
+        policy (when (= "bank" source) policy)
+        can-start? (if retry?
+                     (and confirmed? (retry-available? state))
+                     (or (= :failed status) (and (#{:idle :error} status) (nil? batch))))]
+    (if (and can-start? (selectable? state) file csrf
+             (or (nil? policy) (validation/valid? reconciliation/policy policy)))
       (let [id (next-id db)]
         {:db (-> db (assoc :imports-sequence id)
-                 (update :imports assoc :status :uploading :request-id id :error nil :progress nil :sent? false :rows [] :policy policy :automation-csrf csrf))
-         :imports/upload (cond-> {:request-id id :file file :csrf csrf :separator (:separator state)}
+                 (update :imports #(cond-> (assoc % :status :uploading :request-id id :error nil :progress nil
+                                                  :sent? false :rows [] :policy policy :automation-csrf csrf)
+                                     (not retry?) (dissoc :batch :batch-id))))
+         :imports/upload (cond-> {:request-id id :file file :csrf csrf :separator (:separator state) :source source}
                            retry? (assoc :retry {:id (:id batch) :version (:version batch)}))})
       {:db db})))
 (defn progress [db [_ id percent sent?]]
@@ -60,14 +74,17 @@
                                                           :total (:total data) :offset (:offset data) :limit (:limit data)
                                                           :skipped-empty-rows (:skipped-empty-rows data) :file nil :error nil)
                                                  (dissoc :request-id :batch-id :progress :sent? :automation-csrf)))}
-             (get-in db [:imports :policy])
+             (and (= "bank" (get-in data [:batch :source-type])) (get-in db [:imports :policy]))
              (assoc :imports/reconcile {:batch-id (get-in data [:batch :id]) :policy (get-in db [:imports :policy]) :csrf (get-in db [:imports :automation-csrf])}))
       :else {:db (update db :imports
                          #(cond-> (assoc % :error error :rows [] :status (cond
                                                                            batch :failed
                                                                            (or batch-id (= error :uncertain)) :uncertain
-                                                                           :else (if (and (= error :retry-conflict) (= "undone" (get-in % [:batch :state]))) :retry-ready :error)))
-                            batch (assoc :batch batch :file nil)
+                                                                           :else (case (get-in % [:batch :state])
+                                                                                   "undone" :retry-ready
+                                                                                   "failed" :failed
+                                                                                   :error)))
+                            batch (assoc :batch batch :source (:source-type batch) :file nil)
                             batch-id (assoc :batch-id batch-id)))})))
 
 (defn load-page [db offset]
@@ -75,7 +92,7 @@
     (if (and state batch-id (not (active? state)))
       {:db (-> db (assoc :imports-sequence id)
                (update :imports assoc :status :loading :request-id id :offset offset :rows [] :error nil))
-       :imports/page {:request-id id :batch-id batch-id :offset offset :limit 25}}
+       :imports/page {:request-id id :batch-id batch-id :offset offset :limit 25 :source (:source state)}}
       {:db db})))
 (defn reload [db _] (load-page db (get-in db [:imports :offset] 0)))
 (defn change-page [db [_ direction]]
@@ -94,12 +111,16 @@
                                                      :offset (:offset data) :limit (:limit data) :error nil :file nil)
                                             (dissoc :request-id :batch-id)))})))
 (defn reset-screen [db _]
-  (if (active? (:imports db)) {:db db} {:db (open db [])}))
+  (case (get-in db [:imports :status])
+    :uploading {:db db}
+    :loading {:db (open db []) :imports/abort nil}
+    {:db (open db [])}))
 (defn with-db [handler] (fn [{:keys [db]} event] (handler db event)))
 (rf/reg-event-db :imports/open open)
 (rf/reg-event-fx :imports/close (with-db close))
 (rf/reg-event-db :imports/choose-file choose-file)
 (rf/reg-event-db :imports/separator separator)
+(rf/reg-event-db :imports/choose-source choose-source)
 (rf/reg-event-fx :imports/start (with-db start))
 (rf/reg-event-db :imports/progress progress)
 (rf/reg-event-fx :imports/finished (with-db finished))

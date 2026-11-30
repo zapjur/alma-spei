@@ -116,6 +116,12 @@ evidence, new-versus-already-represented disposition and overlap confirmation. A
 existing-payment reference must exactly match selected donor/date/amount/currency
 and version; equal payments are never automatically collapsed.
 
+Staff can explicitly link a duplicate transfer to a kept row in the same upload
+and record supporting evidence. The kept row must be approved as a new payment
+for the same donor or proposal with the same date, amount and currency. Updating
+the kept decision requires reviewing the link again. Preview and outcome retain
+the kept row and evidence. Only the kept row contributes to financial totals.
+
 Session/CSRF-protected writes require current batch and subject versions. File-first
 then batch locks serialize competing reviewers; stale writes return 409. Current
 identical no-ops add no journal record/version. Clear writes an unresolved version
@@ -225,3 +231,14 @@ remain visible through the paged rows endpoint with Polish errors.
 
 Master and tax uploads create staging records. The bank review and commit
 workflow continues to accept bank batches.
+
+## Task #68 upload and validation UI
+
+The import screen offers bank statement, master database, and 1.5% tax
+designation uploads. It displays Polish format instructions and a paged
+validation report for the selected source. The tax report keeps taxpayer
+and spouse details in separate columns and labels anonymous entries.
+
+The bank workflow continues to collect source currency and open automatic
+reconciliation. Master and tax uploads end at the validation report. A
+retry keeps the original source and requires explicit confirmation.

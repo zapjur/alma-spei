@@ -60,7 +60,7 @@
     (is (= 1 (get-in db [:imports :batch :invalid-rows])))
     (is (= (:rows data) (get-in db [:imports :rows])))
     (is (nil? (get-in db [:imports :file])))
-    (is (= {:batch-id id :offset 25 :limit 25 :request-id 3} (:imports/page page)))
+    (is (= {:batch-id id :offset 25 :limit 25 :request-id 3 :source "bank"} (:imports/page page)))
     (is (= [] (get-in page [:db :imports :rows])))
     (is (= {:db (:db page)} (events/change-page (:db page) [:imports/page :next])))
     (let [done (:db (events/page-loaded (:db page) [:imports/page-loaded 3 {:data (-> data (dissoc :skipped-empty-rows) (assoc :offset 25 :rows [(assoc row :row-number 26)]))}]))]
@@ -76,7 +76,10 @@
     (is (nil? (get-in db [:imports :file])))
     (is (= {:db db} (events/start db [:imports/start :file "csrf" true true])))
     (is (= {:db selected} (events/start selected [:imports/start :file "csrf" true false])))
-    (is (= {:db selected} (events/start selected [:imports/start :file "csrf" false false])))
+    (let [fresh (events/start selected [:imports/start :file "csrf" false false])]
+      (is (= :file (get-in fresh [:imports/upload :file])))
+      (is (nil? (get-in fresh [:imports/upload :retry])))
+      (is (nil? (get-in fresh [:db :imports :batch]))))
     (is (= {:id id :version 2} (get-in retry [:imports/upload :retry])))
     (is (= :uploading (get-in retry [:db :imports :status])))
     (is (= :failed (get-in (events/finished (:db (started)) [:imports/finished 2 {:error :uncertain :batch failed-batch}]) [:db :imports :status])))))
@@ -216,3 +219,50 @@
     (is (nil? (get-in result [:db :imports :automation-csrf])))
     (is (nil? (:imports/reconcile (events/finished (:db start) [:imports/finished id {:error :uncertain}]))))
     (is (nil? (:imports/reconcile (events/finished (:db start) [:imports/finished (inc id) {:data data}]))))))
+
+(deftest staged-source-selection-keeps-bank-analysis-and-retries-separate
+  (doseq [[source payload] [["master" {:name "Przykładowa Osoba" :observations []}]
+                            ["tax" {:amount "1234.50"}]]]
+    (let [db (events/choose-source (selected) [:imports/choose-source source])
+          start (events/start db [:imports/start :file "csrf" false false {:currency "PLN" :new-donor-type nil}])
+          request (:imports/upload start)
+          stage-data (-> data (assoc-in [:batch :source-type] source)
+                         (update :rows #(mapv (fn [item] (assoc item :payload payload)) %)))
+          failed (assoc failed-batch :source-type source)
+          ready (events/finished (:db start) [:imports/finished 2 {:data stage-data}])
+          failed-db (:db (events/finished (:db start) [:imports/finished 2 {:error :invalid-file :batch failed}]))
+          retry (-> failed-db (events/choose-file [:imports/choose-file descriptor])
+                    (events/start [:imports/start :file "csrf" true true]))]
+      (is (= source (:source request)))
+      (is (effects/valid-page? stage-data request true))
+      (is (not (effects/valid-page? stage-data (assoc request :source "bank") true)))
+      (is (nil? (:imports/reconcile ready)))
+      (is (= source (get-in (events/change-page (:db ready) [:imports/page :next]) [:imports/page :source])))
+      (let [switched (events/choose-source failed-db [:imports/choose-source "bank"])]
+        (is (= "bank" (get-in switched [:imports :source])))
+        (is (not (events/retry-available? (:imports switched)))))
+      (is (= source (get-in retry [:imports/upload :source])))
+      (is (= :failed (get-in (events/finished (:db retry) [:imports/finished 3 {:error :retry-conflict}]) [:db :imports :status]))))))
+
+(deftest report-columns-retain-source-details-and-anonymous-status
+  (let [tax-values (mapv second (views/report-columns "tax"))
+        master-values (mapv second (views/report-columns "master"))]
+    (is (= ["Wpis anonimowy" "—" nil "12,30"] (mapv #(% {:amount "12.30"}) tax-values)))
+    (is (= ["Jan Próba, Adres A" "Anna Test, Adres B"]
+           (mapv #(% {:taxpayer {:first-name "Jan" :surname "Próba" :address "Adres A"}
+                      :spouse {:first-name "Anna" :surname "Test" :address "Adres B"}})
+                 (take 2 tax-values))))
+    (is (= "2021: tak, Kolumna 13: 12" ((last master-values) {:observations [{:year 2021 :value "tak"}
+                                                                             {:column 13 :value "12"}]})))))
+
+(deftest fresh-upload-and-sidebar-reset-clear-failed-and-uncertain-batch-state
+  (let [failed (:db (events/finished (:db (started)) [:imports/finished 2 {:error :invalid-file :batch failed-batch :batch-id id}]))
+        selected (events/choose-file failed [:imports/choose-file descriptor])
+        fresh (events/start selected [:imports/start :changed-file "csrf" false false])
+        conflict (events/finished (:db fresh) [:imports/finished 3 {:error :duplicate}])
+        reset (:db (events/reset-screen failed []))]
+    (is (nil? (get-in fresh [:db :imports :batch-id])))
+    (is (= :error (get-in conflict [:db :imports :status])))
+    (is (= :duplicate (get-in conflict [:db :imports :error])))
+    (is (= events/initial-state (dissoc (:imports reset) :form-key)))
+    (is (not= (get-in failed [:imports :form-key]) (get-in reset [:imports :form-key])))))

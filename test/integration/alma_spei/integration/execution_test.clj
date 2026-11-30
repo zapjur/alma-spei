@@ -216,6 +216,8 @@
                  "UPDATE import_backup_runs SET expires_at=now()" "UPDATE donors SET import_batch_id=NULL"]]
       (is (= "42501" (try (repository/query (review/ds) [sql]) nil (catch SQLException e (.getSQLState e))))))
     (let [cfg (migrations/migration-config (:migrator database/*database*))]
+      (migratus/down cfg 202611300001)
+      (migratus/down cfg 202611290001)
       (migratus/down cfg 202611220001)
       (is (thrown? Exception (migratus/down cfg 202611150002))))
     (is (= 1 (count-of "donation_reversals")))))
@@ -235,6 +237,37 @@
     (is (= 200 (:status (undo! result))))
     (is (= [1 0] (mapv count-of ["active_donations" "donation_reversals"])))
     (is (true? (:is-active (repository/one (review/ds) ["SELECT is_active FROM donors WHERE id=?" (UUID/fromString (:id donor))]))))))
+
+(deftest same-file-duplicate-uses-the-kept-payment-and-reverses-it-once
+  (let [donor (donor-fixture/create-donor "Synthetic same-file donor" true)
+        batch (review/batch (str "2026-01-02;Synthetic sender;First export row;12.34\n"
+                                 "2026-01-02;Synthetic sender;Repeated export row;12.3400\n"))
+        kept (successful (call :put (review/path batch "/rows/1/2/decision") (review/input batch donor)))
+        reference {:worksheet 1 :row 2 :version (get-in kept [:decision :version])}
+        evidence "Synthetic bank export confirms the transfer was repeated"
+        saved (successful (review/save (:batch kept)
+                                       (assoc (review/input (:batch kept) donor) :financial
+                                              (assoc review/financial :disposition "same-file" :duplicate-of reference :evidence evidence))))
+        batch (:batch saved)
+        preview (:preview (successful (review/preview batch)))
+        planned-items (:items (successful (call :get (review/path batch (str "/previews/" (:id preview) "/items?limit=10")) nil)))
+        planned-duplicate (some #(when (= "duplicate-reference" (:kind %)) %) planned-items)
+        receipt (:backup (successful (call :post (review/path batch (str "/previews/" (:id preview) "/backup"))
+                                           {:batch-version (:version batch) :catalog-version (:catalog-version preview)})))
+        result (call :post "/api/imports/commit" {:batch-id (:id batch) :batch-version (:version batch) :preview-id (:id preview)
+                                                  :catalog-version (:catalog-version preview) :effect-digest (:effect-digest preview)
+                                                  :backup-id (:id receipt) :confirmed true})
+        items (:items (successful (call :get (review/path batch "/commit-items?limit=10") nil)))
+        duplicate (some #(when (= "duplicate-reference" (:kind %)) %) items)]
+    (is (= 200 (:status result)))
+    (is (= 1 (get-in result [:body :commit :summary :new-payments])))
+    (is (= reference (get-in planned-duplicate [:payload :duplicate-of])))
+    (is (= evidence (get-in planned-duplicate [:payload :evidence])))
+    (is (= reference (get-in duplicate [:snapshot :duplicate-of])))
+    (is (= evidence (get-in duplicate [:snapshot :evidence])))
+    (is (= 1 (count-of "active_donations")))
+    (is (= 200 (:status (undo! result))))
+    (is (= [0 1] (mapv count-of ["active_donations" "donation_reversals"])))))
 
 (deftest cross-batch-live-review-reference-blocks-undo
   (let [result (commit! (plan!)) id (first (ids "donors"))
@@ -319,6 +352,8 @@
   (let [donor (donor-fixture/create-donor "Synthetic legacy donor" true) batch (review/batch)
         saved (successful (review/save batch (review/input batch donor)))
         cfg (migrations/migration-config (:migrator database/*database*)) id (UUID/randomUUID)]
+    (migratus/down cfg 202611300001)
+    (migratus/down cfg 202611290001)
     (migratus/down cfg 202611220001)
     (migratus/down cfg 202611150002)
     (repository/query (:migrator database/*database*)
@@ -386,4 +421,66 @@
     (let [undo (undo! result)]
       (is (= 409 (:status undo)))
       (is (= [{:code "dependent-records" :entity-id (str donor)}] (get-in undo [:body :blockers])))
+      (is (= 1 (count-of "active_donations"))))))
+
+(deftest protected-mutations-authorize-before-reading-the-request-body
+  (let [id (str (UUID/randomUUID))
+        backup-path (str "/api/imports/" id "/previews/" id "/backup")
+        import-paths ["/api/imports/commit" "/api/imports/undo-last" backup-path]
+        password-path "/api/auth/password"
+        headers (assoc (fixture/headers) "content-type" "application/json")
+        anonymous (assoc headers "cookie" (str "alma-csrf=" (:csrf fixture/*context*)))
+        check-denied (fn [paths request-headers status code]
+                       (doseq [path paths
+                               body-text ["{}" "{" (apply str (repeat 16385 "x"))]]
+                         (let [read-count (atom 0)
+                               body (proxy [java.io.ByteArrayInputStream] [(.getBytes body-text "UTF-8")]
+                                      (readNBytes
+                                        ([n] (swap! read-count inc) (proxy-super readNBytes n))
+                                        ([bytes off len] (swap! read-count inc) (proxy-super readNBytes bytes off len))))
+                               response (review/call :post path nil {:headers request-headers :body body})]
+                           (is (= status (:status response)))
+                           (is (= code (get-in response [:body :code])))
+                           (is (nil? (get-in response [:body :errors])))
+                           (is (zero? @read-count)))))]
+    (check-denied (conj import-paths password-path) anonymous 401 "unauthenticated")
+    (repository/query (review/ds) ["INSERT INTO local_credentials(user_id,password_hash,password_change_required) VALUES (?,'synthetic-unused-hash',true)"
+                                   (:actor fixture/*context*)])
+    (check-denied import-paths headers 403 "password-change-required")
+    (is (= 422 (:status (review/call :post password-path {}))))
+    (is (= "malformed-body"
+           (get-in (review/call :post password-path nil
+                                {:headers headers :body (java.io.ByteArrayInputStream. (.getBytes "{" "UTF-8"))})
+                   [:body :code])))
+    (repository/query (review/ds) ["UPDATE local_credentials SET password_change_required=false"])
+    (doseq [path import-paths]
+      (is (= "validation" (get-in (review/call :post path {}) [:body :code])))
+      (is (= "malformed-body"
+             (get-in (review/call :post path nil
+                                  {:headers headers :body (java.io.ByteArrayInputStream. (.getBytes "{" "UTF-8"))})
+                     [:body :code]))))))
+
+(deftest donor-management-changes-block-undo-of-an-affected-import
+  (let [result (commit! (plan!))
+        donor (str (first (ids "donors")))
+        {:keys [ds token csrf]} fixture/*context*
+        target (:donor (donor-service/execute! ds token :create nil
+                                               {:entity-type "organization" :name "Synthetic Merge Target" :city "Synthetic City"} csrf))
+        merged (call :post (str "/api/donors/" donor "/merge")
+                     {:target-id (:id target) :source-version 1 :target-version 1
+                      :field-choices {:name "target"}})
+        blocked (undo! result)]
+    (is (= 200 (:status merged)))
+    (is (= 1 (get-in merged [:body :moved-donations])))
+    (is (= 409 (:status blocked)))
+    (is (= #{"changed-donor" "changed-payment"} (set (map :code (get-in blocked [:body :blockers])))))
+    (is (= 1 (count-of "active_donations")))))
+
+(deftest archiving-an-import-created-donor-blocks-undo
+  (let [result (commit! (plan!))
+        donor (str (first (ids "donors")))]
+    (is (= 200 (:status (call :post (str "/api/donors/" donor "/archive") {:version 1}))))
+    (let [blocked (undo! result)]
+      (is (= 409 (:status blocked)))
+      (is (= [{:code "changed-donor" :entity-id donor}] (get-in blocked [:body :blockers])))
       (is (= 1 (count-of "active_donations"))))))

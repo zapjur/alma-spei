@@ -46,6 +46,23 @@
    [:limit {:optional true} [:int {:min 1 :max 100}]]
    [:offset {:optional true} [:int {:min 0 :max 9007199254740991}]]])
 
+(def archive-donor [:map {:closed true} [:version version]])
+(def merge-choice [:enum "source" "target"])
+(def merge-donors
+  [:map {:closed true}
+   [:target-id identifier]
+   [:source-version version]
+   [:target-version version]
+   [:field-choices (into [:map {:closed true}]
+                         (map (fn [[field]] [field {:optional true} merge-choice]))
+                         profile-fields)]])
+
+(def merge-response
+  [:map {:closed true}
+   [:source donor]
+   [:target donor]
+   [:moved-donations [:int {:min 0 :max 9007199254740991}]]])
+
 (def donor-response [:map {:closed true} [:donor donor]])
 (def donors-response
   [:map {:closed true}
@@ -91,6 +108,10 @@
    :province "Województwo musi być tekstem."
    :version "Nieprawidłowa wersja danych. Odśwież formularz."
    :id "Nieprawidłowy identyfikator darczyńcy."
+   :target-id "Wybierz prawidłowy profil docelowy."
+   :source-version "Odśwież profil źródłowy."
+   :target-version "Odśwież profil docelowy."
+   :field-choices "Wybierz wartość dla każdego pola, które różni się między profilami."
    :search "Wyszukiwanie może mieć najwyżej 200 znaków."
    :status "Wybierz prawidłowy status darczyńcy."
    :sort-by "Wybierz prawidłową kolumnę sortowania."

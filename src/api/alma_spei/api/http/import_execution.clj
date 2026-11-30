@@ -40,9 +40,9 @@
   (let [route (fn [action schema] {:handler (endpoint ds settings action) :responses {200 {:body schema}}})]
     [["/api/imports/capabilities" {:conflicting true :get (route :capabilities contract/capabilities)}]
      ["/api/imports" {:get (route :history contract/history)}]
-     ["/api/imports/commit" {:conflicting true :post (route :commit contract/outcome)}]
-     ["/api/imports/undo-last" {:conflicting true :post (route :undo contract/outcome)}]
-     ["/api/imports/:id/previews/:preview-id/backup" {:post (route :backup contract/backup-response)}]
+     ["/api/imports/commit" {:conflicting true :post (assoc (route :commit contract/outcome) :body-session :full)}]
+     ["/api/imports/undo-last" {:conflicting true :post (assoc (route :undo contract/outcome) :body-session :full)}]
+     ["/api/imports/:id/previews/:preview-id/backup" {:post (assoc (route :backup contract/backup-response) :body-session :full)}]
      ["/api/imports/:id/outcome" {:get (route :outcome contract/outcome)}]
      ["/api/imports/:id/commit-items" {:get (route :items contract/items-response)}]
      ["/api/imports/:id/undo-eligibility" {:get (route :eligibility contract/eligibility)}]]))
