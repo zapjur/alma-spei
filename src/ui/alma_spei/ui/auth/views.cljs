@@ -134,6 +134,11 @@
   (when (navigation/allow-leave!)
     (.replaceState js/history nil "" (str (.-pathname js/location) (.-search js/location)))
     (swap! state assoc :screen screen :temporary-password nil :review-route nil :execution-route nil)))
+(defn open-import! [state]
+  (let [already-open? (= :imports (:screen @state))]
+    (when (and (navigate! state :imports) already-open?)
+      (rf/dispatch [:imports/reset]))))
+
 (defn review-route-state [state route]
   (let [revision (inc (get state :review-route-sequence 0))]
     (assoc state :screen :review :temporary-password nil :execution-route nil :review-route-sequence revision
@@ -214,7 +219,7 @@
           [nav-item "Start" (= screen :home) disabled? #(navigate! state :home)]
           [nav-item "Darczyńcy" (= screen :donors) disabled? #(navigate! state :donors)]
           [:p {:class "nav-group-label"} "IMPORTY"]
-          [nav-item "Nowy import" (= screen :imports) disabled? #(navigate! state :imports)]
+          [nav-item "Nowy import" (= screen :imports) disabled? #(open-import! state)]
           [nav-item "Do weryfikacji" (= screen :review) disabled? #(open-review! state)]
           [nav-item "Historia importów" (= screen :execution) disabled? #(open-history! state)]
           [:p {:class "nav-group-label"} "USTAWIENIA"]

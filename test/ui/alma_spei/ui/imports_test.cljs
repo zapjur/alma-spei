@@ -76,7 +76,10 @@
     (is (nil? (get-in db [:imports :file])))
     (is (= {:db db} (events/start db [:imports/start :file "csrf" true true])))
     (is (= {:db selected} (events/start selected [:imports/start :file "csrf" true false])))
-    (is (= {:db selected} (events/start selected [:imports/start :file "csrf" false false])))
+    (let [fresh (events/start selected [:imports/start :file "csrf" false false])]
+      (is (= :file (get-in fresh [:imports/upload :file])))
+      (is (nil? (get-in fresh [:imports/upload :retry])))
+      (is (nil? (get-in fresh [:db :imports :batch]))))
     (is (= {:id id :version 2} (get-in retry [:imports/upload :retry])))
     (is (= :uploading (get-in retry [:db :imports :status])))
     (is (= :failed (get-in (events/finished (:db (started)) [:imports/finished 2 {:error :uncertain :batch failed-batch}]) [:db :imports :status])))))
@@ -235,7 +238,9 @@
       (is (not (effects/valid-page? stage-data (assoc request :source "bank") true)))
       (is (nil? (:imports/reconcile ready)))
       (is (= source (get-in (events/change-page (:db ready) [:imports/page :next]) [:imports/page :source])))
-      (is (= failed-db (events/choose-source failed-db [:imports/choose-source "bank"])))
+      (let [switched (events/choose-source failed-db [:imports/choose-source "bank"])]
+        (is (= "bank" (get-in switched [:imports :source])))
+        (is (not (events/retry-available? (:imports switched)))))
       (is (= source (get-in retry [:imports/upload :source])))
       (is (= :failed (get-in (events/finished (:db retry) [:imports/finished 3 {:error :retry-conflict}]) [:db :imports :status]))))))
 
@@ -249,3 +254,15 @@
                  (take 2 tax-values))))
     (is (= "2021: tak, Kolumna 13: 12" ((last master-values) {:observations [{:year 2021 :value "tak"}
                                                                              {:column 13 :value "12"}]})))))
+
+(deftest fresh-upload-and-sidebar-reset-clear-failed-and-uncertain-batch-state
+  (let [failed (:db (events/finished (:db (started)) [:imports/finished 2 {:error :invalid-file :batch failed-batch :batch-id id}]))
+        selected (events/choose-file failed [:imports/choose-file descriptor])
+        fresh (events/start selected [:imports/start :changed-file "csrf" false false])
+        conflict (events/finished (:db fresh) [:imports/finished 3 {:error :duplicate}])
+        reset (:db (events/reset-screen failed []))]
+    (is (nil? (get-in fresh [:db :imports :batch-id])))
+    (is (= :error (get-in conflict [:db :imports :status])))
+    (is (= :duplicate (get-in conflict [:db :imports :error])))
+    (is (= events/initial-state (dissoc (:imports reset) :form-key)))
+    (is (not= (get-in failed [:imports :form-key]) (get-in reset [:imports :form-key])))))

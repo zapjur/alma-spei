@@ -3,6 +3,7 @@
             [alma-spei.ui.imports.effects]
             [alma-spei.ui.imports.events :as events]
             [clojure.string :as str]
+            [goog.object :as object]
             [re-frame.core :as rf]
             [reagent.core :as r]))
 
@@ -45,19 +46,24 @@
 
 (defn upload-form [state csrf]
   (r/with-let [confirmed (r/atom false) policy (r/atom {:currency "" :new-donor-type nil})]
-    (let [retry? (contains? #{:failed :retry-ready} (:status state)) busy? (= :uploading (:status state))
+    (let [retry-only? (= :retry-ready (:status state))
+          retry-available? (events/retry-available? state)
+          busy? (= :uploading (:status state))
           source (:source state) bank? (= "bank" source)
           file (:file state) selectable? (events/selectable? state)]
       [:form {:class "import-form" :aria-label "Przesyłanie pliku"
               :on-submit (fn [event]
                            (.preventDefault event)
                            (let [input (.namedItem (.. event -currentTarget -elements) "file")
-                                 selected (aget (.-files input) 0)]
+                                 selected (aget (.-files input) 0)
+                                 retry? (or retry-only? (= "retry" (some-> (or (object/get event "nativeEvent") event) (object/get "submitter") (object/get "value"))))]
                              (rf/dispatch [:imports/start selected csrf retry? @confirmed (when bank? @policy)])))}
        [:h3 "Wybierz dokument"]
        [:label {:for "import-source"} "Typ dokumentu"
-        [:select {:id "import-source" :value source :disabled (or busy? retry?)
-                  :on-change #(rf/dispatch [:imports/choose-source (.. % -target -value)])}
+        [:select {:id "import-source" :value source :disabled (or busy? retry-only?)
+                  :on-change (fn [event]
+                               (reset! confirmed false)
+                               (rf/dispatch [:imports/choose-source (.. event -target -value)]))}
          (for [[value label] source-labels]
            ^{:key value} [:option {:value value} label])]]
        [:p {:class "form-intro"} "Zaczniemy od sprawdzenia pliku. Dane w bazie zmienią się dopiero po Twoim zatwierdzeniu."]
@@ -90,14 +96,22 @@
             [:option {:value ""} "Nie wiem — zapytaj tylko przy nowych darczyńcach"]
             [:option {:value "individual"} "Osoby"] [:option {:value "business"} "Firmy"] [:option {:value "organization"} "Organizacje"]]]
           [:p {:class "field-help"} "Potwierdzasz walutę w źródle. Typ dotyczy tylko nowych profili; nie zmienia istniejących. Brak typu nie blokuje dopasowania istniejących darczyńców."]])
-       (when retry? [:p "Ponownie wybierz ten sam plik i potwierdź analizę. Serwer sprawdzi zgodność zawartości."])
-       (when retry?
-         [:label {:class "import-confirmation"}
-          [:input {:type "checkbox" :checked @confirmed :disabled busy?
-                   :on-change #(reset! confirmed (.. % -target -checked))}]
-          " Potwierdzam ponowną analizę tego samego pliku. Poprzednia próba pozostanie w historii."])
-       [:button {:type "submit" :class "button-primary" :disabled (or busy? (not selectable?) (and retry? (not @confirmed)))}
-        (cond retry? "Ponów analizę tego samego pliku" bank? "Prześlij i dopasuj automatycznie" :else "Prześlij i sprawdź plik")]])))
+       (when (= :failed (:status state))
+         [:p "Poprawiony plik możesz przesłać jako nowy import, także pod tą samą nazwą."])
+       (when-not retry-only?
+         [:button {:type "submit" :value "new" :class "button-primary" :disabled (or busy? (not selectable?))}
+          (cond
+            (= :failed (:status state)) "Prześlij jako nowy import"
+            bank? "Prześlij i dopasuj automatycznie"
+            :else "Prześlij i sprawdź plik")])
+       (when retry-available?
+         [:div
+          [:label {:class "import-confirmation"}
+           [:input {:type "checkbox" :checked @confirmed :disabled busy?
+                    :on-change #(reset! confirmed (.. % -target -checked))}]
+           " Potwierdzam ponowną analizę pliku o identycznej zawartości."]
+          [:button {:type "submit" :value "retry" :disabled (or busy? (not selectable?) (not @confirmed))}
+           "Ponów analizę tego samego pliku"]])])))
 
 (defn progress-panel [{:keys [progress sent?]}]
   [:div {:role "status" :aria-live "polite" :class "import-progress"}
