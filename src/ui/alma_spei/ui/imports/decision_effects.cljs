@@ -11,7 +11,8 @@
   (let [base (str "/api/imports/" batch-id)
         page (str "?limit=" limit "&offset=" offset)]
     (str base (case op
-                :reconcile "/reconciliation" :reconciliation (str "/reconciliation" page "&queue=" queue)
+                :reconcile "/reconciliation" :reconciliation (str "/reconciliation" page "&queue=" queue
+                                                                  (when row (str "&worksheet=" worksheet "&row=" row)))
                 (:decision-load :decision-save) (str "/rows/" worksheet "/" row "/decision")
                 :proposal-create "/donor-proposals" :proposal-update (str "/donor-proposals/" proposal-id)
                 :proposals (str "/donor-proposals" page)
@@ -33,7 +34,10 @@
                            (and (= queue (:queue data)) (= limit (:limit data)) (= offset (:offset data))
                                 (= (count (get data (if exact? :exact-matches :exceptions)))
                                    (min limit (max 0 (- total offset))))
-                                (empty? (get data (if exact? :exceptions :exact-matches)))))
+                                (empty? (get data (if exact? :exceptions :exact-matches)))
+                                (if-let [selected (:selected-exception data)]
+                                  (= [worksheet row] ((juxt :worksheet-index :row-number) (:row selected)))
+                                  true)))
          :proposal-create (= batch-id (get-in data [:proposal :batch-id]))
          :proposal-update (and (= proposal-id (get-in data [:proposal :id])) (= batch-id (get-in data [:proposal :batch-id])))
          :payments (and (= donor-id (:donor-id data)) (= limit (:limit data)) (= offset (:offset data)) (= (count (:payments data)) (min limit (max 0 (- (:total data) offset)))))

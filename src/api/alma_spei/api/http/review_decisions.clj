@@ -14,10 +14,10 @@
 (defn query-input [params action]
   (let [fields (cond-> {"limit" :limit "offset" :offset}
                  (= action :payments) (assoc "donor-id" :donor-id)
-                 (= action :reconciliation) (assoc "queue" :queue))]
+                 (= action :reconciliation) (assoc "queue" :queue "worksheet" :worksheet "row" :row))]
     (into {} (map (fn [[key value]]
                     [(get fields key :unknown)
-                     (if (contains? #{"limit" "offset"} key) (number-value value) value)]) params))))
+                     (if (contains? #{"limit" "offset" "worksheet" "row"} key) (number-value value) value)]) params))))
 (def mutations #{:proposal-create :proposal-update :decision-save :preview-create :reconcile :resolve-identity})
 (defn endpoint [ds settings action]
   (wrap-params

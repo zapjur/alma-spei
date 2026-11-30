@@ -164,7 +164,7 @@
        [import-steps report?]
        [:p {:class "import-development-note"} [:strong "Wersja testowa. "] "Używaj wyłącznie danych syntetycznych."]
        (when error [:div {:role "alert"} [:p (get errors error "Nie udało się przeanalizować pliku.")]
-                    (when (= :duplicate error) [:a {:href "#imports/history/0"} "Otwórz historię importów"])])
+                    (when (or (= :duplicate error) (and (= :uncertain error) (not= :uncertain status))) [:a {:href "#imports/history/0"} "Otwórz historię importów"])])
        (cond
          session-error? [:button {:type "button" :on-click refresh-session} "Odśwież sesję"]
          report? [:<>

@@ -1,6 +1,7 @@
 (ns alma-spei.ui.imports.decision-views
   (:require [alma-spei.ui.imports.decision-events :as events]
             [alma-spei.ui.imports.navigation :as navigation]
+            [alma-spei.ui.imports.review-location :as location]
             [alma-spei.ui.imports.execution-location :as execution-location]
             [alma-spei.ui.imports.decision-effects]
             [alma-spei.common.contracts.decisions :as contract]
@@ -128,7 +129,7 @@
        [:div {:class "notice notice-error"}
         [:p "Zapis wymaga sprawdzenia aktualnych danych. Szkic pozostaje na ekranie; odświeżenie zastąpi go aktualną zapisaną decyzją."]
         [:button {:type "button" :on-click #(when (allow-leave!) (rf/dispatch [:decision/reload]))} "Wczytaj aktualną decyzję"]])
-     (when current
+     (when (and current (not= "unresolved" (:kind current)))
        [:p {:class "decision-saved" :role "status"}
         (str "Zapisano: " (or (:reviewer-name current) (:reviewer-id current)) " · " (.toLocaleString (js/Date. (:reviewed-at current)) "pl-PL")
              " · " (if (:complete current) "przelew sprawdzony" "sprawdzenie nieukończone"))])
@@ -195,7 +196,8 @@
                ^{:key (str (:worksheet-index blocker) ":" (:row-number blocker))}
                [:li
                 [:p (str "Wiersz " (:row-number blocker) ": " (get contract/blocker-messages (:code blocker) "Wymagana ponowna weryfikacja."))]
-                [:button {:type "button" :on-click #(rf/dispatch [:review/find-row (:worksheet-index blocker) (:row-number blocker)])} "Przejdź do tego przelewu"]])]
+                [:button {:type "button" :on-click #(location/open! {:batch-id (get-in state [:work :batch-id]) :offset 0
+                                                                     :exception {:worksheet (:worksheet-index blocker) :row (:row-number blocker)}})} "Przejdź do tego przelewu"]])]
         [aux-pager :blockers blockers]])
      (when metadata
        [:div

@@ -73,3 +73,8 @@ The fixture's final database invariants passed and its disposable database was r
 Desktop and 390px home/upload screenshots were visually inspected; the narrow layout
 had no document-level horizontal overflow. These are synthetic local checks, not
 staff usability acceptance or native Windows verification.
+
+Donor list, donor profile, and import exception URLs support browser history.
+Returning from a donor profile restores the in-memory list query within the
+donor section. Search terms stay out of route URLs. Narrow layouts show the
+donor's locality and status alongside the profile link.

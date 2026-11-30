@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.review-views
-  (:require [alma-spei.ui.imports.review-events]
+  (:require [alma-spei.ui.imports.review-location :as location]
+            [alma-spei.ui.imports.review-events]
             [alma-spei.ui.imports.decision-views :as decisions]
             [alma-spei.ui.imports.decision-events :as editing]
             [alma-spei.ui.imports.automatic-views :as automatic]
@@ -82,7 +83,7 @@
     [:section {:class "review-search" :aria-busy (= :loading (:status search))}
      [:h4 "Znajdź darczyńcę w bazie"]
      [:form {:on-submit (fn [e] (.preventDefault e) (rf/dispatch [:review/search]))}
-      [:label {:for "review-search"} "Nazwisko lub nazwa"
+      [:label {:for "review-search"} "Nazwa, nazwisko lub adres"
        [:input {:id "review-search" :type "search" :value (:draft search) :max-length 200
                 :on-change #(rf/dispatch [:review/search-draft (.. % -target -value)])}]]
       [:label {:for "review-donor-status"} "Status profilu"
@@ -128,6 +129,15 @@
                                       [:button {:type "button" :disabled (or (not (:is-active candidate)) (not (editing/editable? editor)))
                                                 :on-click #(when (decisions/allow-leave!)
                                                              (rf/dispatch [:decision/target "existing-donor" (:id candidate) (:version candidate)]))} "To ten darczyńca"]])])
+        (when-let [prepared (seq (get-in state [:resolution :prepared-profiles]))]
+          [:div {:class "review-candidates"}
+           [:p "Profile przygotowane dla tych samych danych w tym imporcie"]
+           (for [{:keys [id version profile]} prepared]
+             ^{:key id} [:article {:class "review-proposal"}
+                         [:strong (:name profile)]
+                         [:p (str (:street profile) ", " (:postal-code profile) " " (:city profile))]
+                         [:button {:type "button" :disabled (not (editing/editable? editor))
+                                   :on-click #(rf/dispatch [:decision/target "new-proposal" id version])} "Wybierz tego darczyńcę"]])])
         (when (get-in state [:resolution :new-profile-candidate])
           [:p "Brak podobnych aktywnych profili. Sprawdź, czy dodać nowego darczyńcę."])
         [:p "Sprawdź nadawcę z pliku po lewej. Wybierz osobę lub organizację z bazy albo przygotuj nowy profil."]
@@ -161,7 +171,7 @@
         batch (:batch work)]
     [:section {:aria-busy (= :loading (:status work))}
      [:div {:class "review-batch-bar"}
-      [:button {:type "button" :class "button-quiet" :on-click #(when (decisions/allow-leave!) (rf/dispatch [:review/automatic]))} "Wróć do podsumowania"]
+      [:button {:type "button" :class "button-quiet" :on-click #(location/open! {:batch-id (:batch-id work) :offset (:exception-offset state 0)})} "Wróć do podsumowania"]
       [:span (:original-filename batch)]]
      (when batch
        [:header {:class "review-work-heading"}
@@ -189,8 +199,10 @@
                        :on-change (fn [e]
                                     (let [value (.. e -target -value)
                                           row (some #(when (= value (str (:worksheet-index %) ":" (:row-number %))) %) (:rows work))]
-                                      (if (and row (decisions/allow-leave!)) (rf/dispatch [:review/select-row (:worksheet-index row) (:row-number row)])
-                                          (set! (.. e -target -value) (str (:worksheet selected) ":" (:row selected))))))}
+                                      (when row
+                                        (location/open! {:batch-id (:batch-id work) :offset (:exception-offset state 0)
+                                                         :exception {:worksheet (:worksheet-index row) :row (:row-number row)}}))
+                                      (set! (.. e -target -value) (str (:worksheet selected) ":" (:row selected)))))}
               (for [row (:rows work)]
                 ^{:key (str (:worksheet-index row) ":" (:row-number row))}
                 [:option {:value (str (:worksheet-index row) ":" (:row-number row))}
@@ -205,12 +217,15 @@
                [:div {:class "review-checklist"}
                 (when (str/starts-with? (or (get-in row [:payload :amount]) "") "-") [:p "Kwota jest ujemna. Zatwierdzenie tego przelewu jest zablokowane do ustalenia zasad zwrotów."])
                 [:button {:type "button" :on-click #(when (decisions/allow-leave!) (rf/dispatch [:review/advance csrf]))} "Sprawdź kolejny przelew bez zapisywania"]])
-             [donor-choice state csrf]
-             [decisions/panel state csrf]]]
+             (when (= "valid" (:validation-state row))
+               [:<> [donor-choice state csrf] [decisions/panel state csrf]])]]
            [:div {:class "review-summary-action"}
             [:button {:type "button" :disabled (or (editing/dirty? state) (editing/busy? state))
                       :on-click #(rf/dispatch [:review/automatic])} "Wróć do podsumowania"]
-            [:p {:class "field-help"} "Podsumowanie sprawdzi wszystkie przelewy. Jeśli czegoś brakuje, pokaże listę do uzupełnienia."]]])
+            [:p {:class "field-help"}
+             (cond (editing/busy? state) "Poczekaj na zakończenie zapisu, aby wrócić do podsumowania."
+                   (editing/dirty? state) "Zapisz zmiany lub użyj przycisku powrotu nad wierszem, aby je odrzucić."
+                   :else "Podsumowanie pokazuje przelewy wymagające uzupełnienia.")]]])
         (when (= stage :summary) [decisions/panel state csrf])])]))
 (defn batch-panel [state csrf]
   (if (:resolving state) [exception-panel state csrf]

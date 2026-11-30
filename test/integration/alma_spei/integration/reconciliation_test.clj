@@ -171,7 +171,7 @@
     (is (< (:catalog-version before) (:catalog-version after)))
     (is (= (:id same-name) (:id (first candidates))))
     (is (= (:id exact-address) (:id (second candidates))))
-    (is (= "Podobna pełna nazwa; adres różni się lub jest niepełny." (:match-reason (first candidates))))
+    (is (= "Podobna pełna nazwa, zgodny kod pocztowy i miejscowość." (:match-reason (first candidates))))
     (is (= (:version (:batch before)) (:version (:batch after))))
     (is (false? (get-in after [:exceptions 0 :new-profile-candidate])))))
 
@@ -201,3 +201,18 @@
     (let [stale (:body (read-queue "?queue=exact"))]
       (is (zero? (:exact-match-count stale)))
       (is (empty? (:exact-matches stale))))))
+
+(deftest same-identity-exception-offers-prepared-profile-outside-the-listed-page
+  (let [batch (calls/batch (str "2026-11-01;Synthetic Sender, ul. Testowa 1, 32-020 Wieliczka;Synthetic;25\n"
+                                "2026-11-01;Synthetic Sender, ul. Testowa 1, 32-020 Wieliczka;Synthetic;25\n"))
+        analysed (:body (analyse batch policy))
+        prepared (:body (calls/propose (:batch analysed) {:entity-type "individual" :name "Synthetic Sender"
+                                                          :street "ul. Testowa 1" :postal-code "32-020" :city "Wieliczka"}))
+        result (:body (calls/call :get (str (url batch) "?limit=1&offset=0&worksheet=1&row=2") nil))
+        exception (:selected-exception result)]
+    (is (validation/valid? contract/response result))
+    (is (= [1] (mapv #(get-in % [:row :row-number]) (:exceptions result))))
+    (is (= 2 (get-in exception [:row :row-number])))
+    (is (= [(get-in prepared [:proposal :id])] (mapv :id (:prepared-profiles exception))))
+    (is (false? (:new-profile-candidate exception)))
+    (is (= 0 (get-in result [:counts :matched])))))

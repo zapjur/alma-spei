@@ -2,6 +2,7 @@
   (:require [alma-spei.ui.donors.detail-effects]
             [alma-spei.ui.donors.detail-events :as events]
             [alma-spei.ui.donors.labels :as labels]
+            [alma-spei.ui.donors.location :as location]
             [clojure.string :as str]
             [re-frame.core :as rf]))
 
@@ -132,8 +133,7 @@
         saving? (= :saving (:save-status state))]
     [:section {:class "donor-details" :aria-labelledby "donor-detail-heading"}
      [:button {:type "button" :disabled saving?
-               :on-click #(when (or (not (events/dirty? state)) (js/confirm "Porzucić niezapisane zmiany i wrócić do listy?"))
-                            (rf/dispatch [:donors/back]))} "Wróć do listy"]
+               :on-click #(location/open! nil)} "Wróć do listy"]
      [:h2 {:id "donor-detail-heading" :tab-index -1 :ref focus-heading} (or (:name profile) "Karta darczyńcy")]
      (when (= :saved (:notice state)) [:p {:role "status"} "Zapisano zmiany."])
      (cond

@@ -1,5 +1,11 @@
 # Automatic import reconciliation
 
+The review report can return prepared profiles whose full identity matches a
+sender. Staff choose whether to reuse one. The optional `worksheet` and `row`
+query parameters return the selected exception independently of the report page
+for direct navigation. Manual donor search folds Polish diacritics and includes
+addresses. Suggestion ordering considers matching postcode and locality.
+
 ## CONFIRMED direction and scope
 
 The user rejected the manual-first transfer wizard and explicitly requested a new
