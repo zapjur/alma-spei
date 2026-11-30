@@ -61,6 +61,7 @@
    "missing-sender" "Brakuje danych nadawcy."
    "invalid-sender" "Dane nadawcy muszą być tekstem."
    "invalid-description" "Opis transakcji musi być tekstem."
+   "ambiguous-amount" "Niejednoznaczna kwota. Użyj przecinka dziesiętnego lub zapisz liczbę całkowitą bez separatora tysięcy."
    "invalid-amount" "Nieprawidłowa kwota transakcji."
    "invalid-master-name" "Podaj pełną nazwę darczyńcy."
    "invalid-master-profile" "Nieprawidłowe dane darczyńcy."

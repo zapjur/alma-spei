@@ -47,7 +47,7 @@
                     (conflict "dependent-records" (:donation-id item))))) payment-items))))))
 (defn archive! [tx actor id]
   (let [before (donors/find-donor tx id false)
-        after (donors/one tx ["UPDATE donors SET is_active=false,version=version+1,updated_by=?,updated_at=now() WHERE id=? RETURNING *" actor id])]
+        after (donors/archive! tx id actor)]
     (audit/record! tx actor id "archive" (audit/changes before after))))
 (defn execute! [ds token csrf input]
   (imports/validate! contract/undo-input input)

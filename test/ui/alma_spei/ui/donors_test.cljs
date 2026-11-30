@@ -1,6 +1,7 @@
 (ns alma-spei.ui.donors-test
   (:require [alma-spei.ui.donors.effects :as effects]
             [alma-spei.ui.donors.events :as events]
+            [alma-spei.ui.donors.management-events :as management]
             [alma-spei.ui.donors.subs :as subs]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
@@ -138,3 +139,42 @@
            (run (fn [_ _] (js/Promise.reject (js/Error. "Synthetic network exception"))) :unavailable)
            (run (fn [_ _] (js/Promise.resolve #js {:ok true :status 200 :json #(js/Promise.resolve #js {:unexpected true})})) :invalid-response)
            (run (fn [_ _] (js/Promise.resolve #js {:ok true :status 200 :json #(js/Promise.reject (js/Error. "Synthetic invalid JSON"))})) :invalid-response))))
+
+(deftest management-merge-uses-active-target-versions-and-explicit-choices
+  (let [target (assoc donor :id "00000000-0000-0000-0000-000000000002" :name "Synthetic Target" :version 3)
+        db (assoc-in (ready-db) [:donors :detail] {:id (:id donor) :status :ready :profile donor})
+        opened (management/open db [:donors/management-open :merge])
+        search (management/search opened [:donors/management-search "Synthetic" 0])
+        id (get-in search [:donors/request :request-id])
+        found (:db (management/found (:db search) [:donors/management-found id {:data {:donors [donor target] :total 2}}]))
+        selected (management/select-target found [:donors/management-select (:id target)])
+        chosen (management/choose-field selected [:donors/management-choice :name "target"])
+        submitting (management/save chosen [:donors/management-save "csrf"])
+        request (:donors/card-request submitting)
+        request-id (:request-id request)]
+    (is (= "active" (get-in search [:donors/request :query :status])))
+    (is (= found (management/select-target found [:donors/management-select (:id donor)])))
+    (is (nil? (:donors/card-request (management/save selected [:donors/management-save "csrf"]))))
+    (is (= {:target-id (:id target) :source-version 1 :target-version 3 :field-choices {:name "target"}}
+           (:input request)))
+    (is (= (:db submitting) (management/cancel (:db submitting) [])))
+    (let [result (management/saved (:db submitting) [:donors/management-saved request-id {:data {:target target}}])]
+      (is (= (:id target) (get-in result [:db :donors :detail :id])))
+      (is (= :merged (get-in result [:db :donors :detail :notice])))
+      (is (= [:donors/card-request :donors/card-request :donors/request] (mapv first (:fx result)))))
+    (let [failure (management/saved (:db submitting) [:donors/management-saved request-id {:error :conflict}])]
+      (is (= :blocked (get-in failure (into [:db] (conj management/path :status)))))
+      (is (nil? (:donors/card-request (management/save (:db failure) [:donors/management-save "csrf"])))))))
+
+(deftest archive-refreshes-the-same-card-and-ignores-late-management-responses
+  (let [db (assoc-in (ready-db) [:donors :detail] {:id (:id donor) :status :ready :profile donor})
+        opened (management/open db [:donors/management-open :archive])
+        submitted (management/save opened [:donors/management-save "csrf"])
+        request (:donors/card-request submitted)
+        result (management/saved (:db submitted) [:donors/management-saved (:request-id request)
+                                                  {:data {:donor (assoc donor :is-active false)}}])]
+    (is (= {:version 1} (:input request)))
+    (is (= :archived (get-in result [:db :donors :detail :notice])))
+    (is (= (:id donor) (get-in result [:db :donors :detail :id])))
+    (is (= {:db db} (management/saved db [:donors/management-saved (:request-id request) {:error :forbidden}])))
+    (is (= db (management/cancel opened [])))))

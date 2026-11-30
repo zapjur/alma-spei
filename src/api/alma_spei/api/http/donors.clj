@@ -19,7 +19,7 @@
 (defn endpoint [ds settings action]
   (fn [request]
     (try
-      (let [mutation? (#{:create :update} action)
+      (let [mutation? (#{:create :update :merge :archive} action)
             csrf (get-in request [:cookies "alma-csrf" :value])]
         (when mutation?
           (when-not (and (= (:origin settings) (get-in request [:headers "origin"]))
@@ -44,4 +44,6 @@
                      :post (route :create contract/donor-response 201)}]
      ["/api/donors/:id" {:get (route :detail contract/detail-response 200)
                          :put (route :update contract/donor-response 200)}]
+     ["/api/donors/:id/merge" {:post (route :merge contract/merge-response 200)}]
+     ["/api/donors/:id/archive" {:post (route :archive contract/donor-response 200)}]
      ["/api/donors/:id/history" {:get (route :history contract/history-response 200)}]]))
