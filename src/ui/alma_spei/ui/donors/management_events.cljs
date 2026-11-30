@@ -1,6 +1,7 @@
 (ns alma-spei.ui.donors.management-events
   (:require [alma-spei.ui.donors.detail-events :as detail]
             [alma-spei.ui.donors.events :as list-events]
+            [alma-spei.ui.donors.location]
             [re-frame.core :as rf]))
 
 (def path [:donors :detail :management])
@@ -85,7 +86,8 @@
       error {:db (-> db (assoc-in [:donors :detail :save-status] :idle)
                      (update-in path assoc :error error :status (if (#{:conflict :uncertain :not-found} error) :blocked :idle)))}
       :else (if (= :merge kind)
-              (detail/refresh-after-save db (get-in data [:target :id]) :merged)
+              (let [id (get-in data [:target :id])]
+                (update (detail/refresh-after-save db id :merged) :fx conj [:donors/replace-location id]))
               (detail/refresh-after-save db (get-in data [:donor :id]) :archived)))))
 
 (rf/reg-event-db :donors/management-open open)
