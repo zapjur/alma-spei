@@ -45,7 +45,7 @@ bb db-up
 bb migrate
 # First setup only: create a named administrator in this terminal.
 bb create-admin
-bb repl
+ALMA_UI_WATCH=true bb repl
 ```
 
 In terminal 2, start the frontend compiler with hot reload:
@@ -61,7 +61,10 @@ The backend command opens REPLy and starts an nREPL with cider middleware on
 loopback. Save a `.clj`/`.cljc` file under `src/api` or `src/common` to reload the
 backend inside the same JVM. Application components briefly stop and restart;
 in-memory component state may reset, while database contents remain intact.
-`bb repl` is equivalent and uses reproducible CLI settings.
+Use `ALMA_UI_WATCH=true` on the backend when running `bb ui`. The flag enables
+the loopback-only hot-reload connection and script evaluation required by the
+development compiler. In PowerShell, set `$env:ALMA_UI_WATCH = 'true'` before
+running `bb repl`. Optimized builds use the default policy.
 
 In VS Code with Calva, use **Connect to a Running REPL Server in the Project**,
 select the Clojure project, and use the port in `.nrepl-port`. The terminal REPL

@@ -13,12 +13,13 @@ npm ci --ignore-scripts
 bb db-up
 bb migrate
 bb create-admin
-bb repl
+ALMA_UI_WATCH=true bb repl
 ```
 
 `bb create-admin` is first setup only, on a database with no existing accounts.
 Choose a synthetic username such as `synthetic.admin`; retain the temporary password
-locally. In a second terminal run `bb ui`, then open http://127.0.0.1:3000,
+locally. In PowerShell, set `$env:ALMA_UI_WATCH = 'true'` before running
+`bb repl`. In a second terminal run `bb ui`, then open http://127.0.0.1:3000,
 sign in and change the temporary password. Keep both terminals running.
 
 Optional: `bb seed-demo synthetic.admin` adds 20 synthetic donor profiles and 30
@@ -94,10 +95,11 @@ development environment containing fictional records only:
 
 ```powershell
 $env:ALMA_SYNTHETIC_IMPORTS = 'true'
+$env:ALMA_UI_WATCH = 'true'
 bb repl
 ```
 
-On macOS/Linux, use `ALMA_SYNTHETIC_IMPORTS=true bb repl` instead. Restart an already
+On macOS/Linux, use `ALMA_UI_WATCH=true ALMA_SYNTHETIC_IMPORTS=true bb repl` instead. Restart an already
 running backend for the configuration to take effect. In confirmation, click
 **Przygotuj zatwierdzenie testowe**, read the test-only explanation, check consent,
 then **Zatwierdź import testowy**. This creates no actual backup. The result should
