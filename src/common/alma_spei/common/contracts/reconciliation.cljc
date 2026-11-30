@@ -4,6 +4,7 @@
             [alma-spei.common.contracts.donors :as donors]))
 (def policy [:map {:closed true} [:currency decisions/currency] [:new-donor-type [:maybe [:enum "individual" "business" "organization"]]]])
 (def input [:map {:closed true} [:batch-version imports/positive-integer] [:policy policy]])
+(def archived-identity-match "archived-identity-match")
 (def exception-row [:map {:closed true} [:row imports/staged-row] [:reason :string]
                     [:new-profile-candidate :boolean]
                     [:candidates [:vector (conj donors/donor [:match-reason :string])]]])

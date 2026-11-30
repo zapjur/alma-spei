@@ -1,11 +1,13 @@
 (ns alma-spei.ui.imports.automatic-views
-  (:require [alma-spei.ui.imports.decision-views :as decisions]
+  (:require [alma-spei.common.contracts.reconciliation :as contract]
+            [alma-spei.ui.imports.decision-views :as decisions]
             [alma-spei.ui.imports.views :as views]
             [re-frame.core :as rf]
             [reagent.core :as r]))
 
 (def reasons {"sender-format" "Nie można pewnie odczytać nazwy i adresu nadawcy."
               "identity-ambiguity" "Dane pasują do kilku profili lub różnią się od danych w bazie."
+              contract/archived-identity-match "Pełna nazwa i adres pasują wyłącznie do profili archiwalnych."
               "donor-type" "Nowy darczyńca wymaga określenia typu: osoba, firma lub organizacja."
               "payment-ambiguity" "Możliwa powtórzona wpłata. Sama data i kwota nie wystarczają do jej pominięcia."
               "invalid-row" "Błędy w danych źródłowych — popraw plik."

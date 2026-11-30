@@ -48,6 +48,7 @@
     (cond
       (not= "valid" (:validation-state row)) {:reason "invalid-row"}
       (not (pos? (bigdec (:amount payload)))) {:reason "unsupported-amount"}
+      (= contract/archived-identity-match (:reason plan)) plan
       (> (get (:repeats ctx) key 0) 1) {:reason "payment-ambiguity"}
       (and (or (:profile plan) (= "donor-type" (:reason plan)))
            (seq (suggestions/suggestions (get-in ctx [:index :suggestions]) profile)))
@@ -72,9 +73,18 @@
                            valid? (and (:complete decision) (= revision (:accepted-catalog-version decision))
                                        (= "valid" (:validation-state row)) (pos? (bigdec (get-in row [:payload :amount]))))
                            plan (when-not valid? (classify ctx row profile key))
-                           candidates (when (and profile (not valid?) (= "valid" (:validation-state row)))
+                           archived-match? (= contract/archived-identity-match (:reason plan))
+                           candidates (cond
+                                        archived-match? (map (fn [donor] {:donor donor :reason "Zgodna pełna nazwa i pełny adres."})
+                                                             (take 5 (sort-by :id (:candidates plan))))
+                                        (and profile (not valid?) (= "valid" (:validation-state row)))
                                         (suggestions/suggestions (get-in ctx [:index :suggestions]) profile))]
-                       {:row row :decision decision :resolved valid? :reason (if (and (:complete decision) (not= revision (:accepted-catalog-version decision))) "stale-catalog" (if (and decision (not= "unresolved" (:kind decision)) (not (:complete decision))) "payment-ambiguity" (or (:reason plan) "manual-review")))
+                       {:row row :decision decision :resolved valid?
+                        :reason (cond
+                                  archived-match? (:reason plan)
+                                  (and (:complete decision) (not= revision (:accepted-catalog-version decision))) "stale-catalog"
+                                  (and decision (not= "unresolved" (:kind decision)) (not (:complete decision))) "payment-ambiguity"
+                                  :else (or (:reason plan) "manual-review"))
                         :new-profile-candidate (boolean (and profile (empty? candidates)
                                                              (or (:profile plan) (= "donor-type" (:reason plan)))))
                         :candidates (mapv (fn [{:keys [donor reason]}]
