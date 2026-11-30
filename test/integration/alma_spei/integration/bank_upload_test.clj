@@ -384,3 +384,18 @@
     (let [tax (upload "new-tax.csv" (.getBytes (str text ";;;;;;;;5\n") "UTF-8") fields {})]
       (is (= 201 (:status tax)))
       (is (= "12.30" (get-in tax [:body :rows 0 :payload :amount]))))))
+
+(deftest a-terminal-carriage-return-does-not-create-a-phantom-row
+  (let [rows ["2026-01-02;Synthetic One;\"Opis\rz nową linią\";12.30"
+              "2026-01-03;Synthetic Two;Fikcyjna wpłata;4.50"
+              "2026-01-04;Synthetic Three;Fikcyjna wpłata;7.00"]]
+    (doseq [[filename separators] [["cr.csv" ["\r" "\r" "\r"]]
+                                   ["mixed.csv" ["\r\n" "\n" "\r"]]]]
+      (let [text (apply str (map str rows separators))
+            response (upload filename (.getBytes text "UTF-8") {"source" "bank" "separator" ";"} {})
+            body (:body response)]
+        (is (= 201 (:status response)))
+        (is (= [1 2 3] (mapv :row-number (:rows body))))
+        (is (= 3 (:total body)))
+        (is (zero? (get-in body [:batch :invalid-rows])))
+        (is (= "Opis\rz nową linią" (get-in body [:rows 0 :payload :description])))))))
