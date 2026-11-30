@@ -385,6 +385,21 @@
       (is (= 201 (:status tax)))
       (is (= "12.30" (get-in tax [:body :rows 0 :payload :amount]))))))
 
+(deftest bank-upload-reports-ambiguous-decimals-as-invalid
+  (let [text "2026-01-02;Synthetic One;Opis;1.000\n2026-01-03;Synthetic Two;Opis;0.125\n"
+        response (upload "ambiguous.csv" (.getBytes text "UTF-8") {"source" "bank" "separator" ";"} {})
+        body (:body response)
+        id (get-in body [:batch :id])
+        paged (:body (page id "limit=1"))]
+    (is (= 201 (:status response)))
+    (is (= [1 1] ((juxt :valid-rows :invalid-rows) (:batch body))))
+    (is (= "bank-parser-v2" (get-in body [:batch :parse-version])))
+    (is (= "1.000" (get-in paged [:rows 0 :payload :source-amount])))
+    (is (nil? (get-in paged [:rows 0 :payload :amount])))
+    (is (= [{:code "ambiguous-amount" :message (get contract/row-messages "ambiguous-amount")}]
+           (get-in paged [:rows 0 :errors])))
+    (is (= "0.125" (get-in body [:rows 1 :payload :amount])))
+    (is (= [0 0] (subvec (canonical-counts) 0 2)))))
 (deftest a-terminal-carriage-return-does-not-create-a-phantom-row
   (let [rows ["2026-01-02;Synthetic One;\"Opis\rz nową linią\";12.30"
               "2026-01-03;Synthetic Two;Fikcyjna wpłata;4.50"
