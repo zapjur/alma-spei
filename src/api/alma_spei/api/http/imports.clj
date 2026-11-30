@@ -57,7 +57,7 @@
                             (catch Exception _ nil))]
             (throw (ex-info "Import processing failed"
                             (merge {:status 500 :code "internal-error" :public-message "Wystąpił błąd serwera."}
-                                   (select-keys (ex-data e) [:status :code :public-message :errors])
+                                   (select-keys (ex-data e) [:status :code :public-message :errors :columns])
                                    {:batch-id (:id batch)} failed)))))))))
 
 (defn private-storage! [operation]
@@ -120,8 +120,12 @@
           {:status 200 :body (service/rows! ds token (get-in request [:path-params :id])
                                             (page-input (:query-params request)))}))
       (catch clojure.lang.ExceptionInfo e
-        (let [{:keys [status code public-message errors batch-id batch]} (ex-data e)]
-          (if status {:status status :body (cond-> {:code code :message public-message} errors (assoc :errors errors) batch-id (assoc :batch-id batch-id) batch (assoc :batch batch))}
+        (let [{:keys [status code public-message errors batch-id batch columns]} (ex-data e)]
+          (if status {:status status :body (cond-> {:code code :message public-message}
+                                             errors (assoc :errors errors)
+                                             batch-id (assoc :batch-id batch-id)
+                                             batch (assoc :batch batch)
+                                             columns (assoc :columns columns))}
               (throw e)))))))
 
 (defn positive-path [value]

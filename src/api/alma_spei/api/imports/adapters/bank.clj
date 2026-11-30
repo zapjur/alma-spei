@@ -67,6 +67,11 @@
 
 (defn collect-rows [entries epoch source-format]
   (reduce (fn [result [number cells]]
+            (when (and (= :csv source-format) (<= number limits/rows) (> (count cells) 4))
+              (throw (ex-info "Invalid bank CSV column count"
+                              {:status 400 :code "invalid-structure" :failure-code "invalid-structure"
+                               :public-message "Wiersz CSV ma nieprawidłową liczbę kolumn."
+                               :columns {:row number :expected 4 :actual (count cells)}})))
             (if-let [row (normalize-row number cells epoch source-format)]
               (update result :rows conj row)
               (update result :skipped-empty-rows inc)))

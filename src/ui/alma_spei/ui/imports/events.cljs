@@ -25,7 +25,7 @@
 (defn close [db _] {:db (-> db (dissoc :imports) (assoc :imports-sequence (next-id db))) :imports/abort nil})
 (defn choose-file [db [_ file]]
   (if (and (:imports db) (not (active? (:imports db))))
-    (update db :imports assoc :file (when file (select-keys file [:name :size])) :error (when file (file-error file))) db))
+    (update db :imports assoc :file (when file (select-keys file [:name :size])) :error (when file (file-error file)) :columns nil) db))
 (defn choose-source [db [_ source]]
   (let [state (:imports db)]
     (if (and (#{:idle :error :failed} (:status state))
@@ -50,7 +50,7 @@
              (or (nil? policy) (validation/valid? reconciliation/policy policy)))
       (let [id (next-id db)]
         {:db (-> db (assoc :imports-sequence id)
-                 (update :imports #(cond-> (assoc % :status :uploading :request-id id :error nil :progress nil
+                 (update :imports #(cond-> (assoc % :status :uploading :request-id id :error nil :columns nil :progress nil
                                                   :sent? false :rows [] :policy policy :automation-csrf csrf)
                                      (not retry?) (dissoc :batch :batch-id))))
          :imports/upload (cond-> {:request-id id :file file :csrf csrf :separator (:separator state) :source source}
@@ -65,7 +65,7 @@
       (assoc :imports-sequence (next-id db))))
 (defn purge-result [db error]
   {:db (purge db error) :imports/abort nil :review/abort nil :decision/abort nil :execution/abort nil})
-(defn finished [db [_ id {:keys [data error batch batch-id]}]]
+(defn finished [db [_ id {:keys [data error batch batch-id columns]}]]
   (if (not= id (get-in db [:imports :request-id]))
     {:db db}
     (cond
@@ -77,13 +77,13 @@
              (and (= "bank" (get-in data [:batch :source-type])) (get-in db [:imports :policy]))
              (assoc :imports/reconcile {:batch-id (get-in data [:batch :id]) :policy (get-in db [:imports :policy]) :csrf (get-in db [:imports :automation-csrf])}))
       :else {:db (update db :imports
-                         #(cond-> (assoc % :error error :rows [] :status (cond
-                                                                           batch :failed
-                                                                           (or batch-id (= error :uncertain)) :uncertain
-                                                                           :else (case (get-in % [:batch :state])
-                                                                                   "undone" :retry-ready
-                                                                                   "failed" :failed
-                                                                                   :error)))
+                         #(cond-> (assoc % :error error :columns columns :rows [] :status (cond
+                                                                                            batch :failed
+                                                                                            (or batch-id (= error :uncertain)) :uncertain
+                                                                                            :else (case (get-in % [:batch :state])
+                                                                                                    "undone" :retry-ready
+                                                                                                    "failed" :failed
+                                                                                                    :error)))
                             batch (assoc :batch batch :source (:source-type batch) :file nil)
                             batch-id (assoc :batch-id batch-id)))})))
 

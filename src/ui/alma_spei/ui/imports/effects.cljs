@@ -43,7 +43,9 @@
                                      (when upload? (batch-info body (get request :source "bank")))))
       :else (let [info (when upload? (batch-info body (get request :source "bank")))
                   error (error-kind status body (some? (:retry request)) upload?)]
-              (merge {:error (if (and (= error :uncertain) (:batch info)) :processing-failed error)} info)))))
+              (cond-> (merge {:error (if (and (= error :uncertain) (:batch info)) :processing-failed error)} info)
+                (and upload? (= "invalid-structure" (:code body)) (validation/valid? contract/column-count-error (:columns body)))
+                (assoc :columns (:columns body)))))))
 
 (defn request! [xhr-factory dispatch {:keys [request-id file csrf separator retry batch-id offset limit source] :or {source "bank"} :as request} upload?]
   (abort!)

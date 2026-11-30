@@ -11,4 +11,6 @@
   (and (not (operation?))
        (let [state (:review @db/app-db)]
          (or (not (or (decisions/dirty? state) (decisions/busy? state)))
-             (js/confirm "Opuścić bieżący wiersz i odrzucić niezapisany szkic? Rozpoczęty zapis na serwerze może zostać dokończony.")))))
+             (js/confirm (if (decisions/busy? state)
+                           "Zapis jest w toku. Jeśli opuścisz wiersz, wróć do niego, aby sprawdzić wynik. Opuścić wiersz?"
+                           "Opuścić wiersz i odrzucić niezapisane zmiany?"))))))

@@ -1,5 +1,7 @@
 (ns alma-spei.ui.imports-test
-  (:require [alma-spei.ui.imports.effects :as effects]
+  (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.imports.decision-views :as decisions]
+            [alma-spei.ui.imports.effects :as effects]
             [alma-spei.ui.imports.events :as events]
             [alma-spei.ui.imports.views :as views]
             [re-frame.core :as rf]
@@ -66,7 +68,26 @@
     (let [done (:db (events/page-loaded (:db page) [:imports/page-loaded 3 {:data (-> data (dissoc :skipped-empty-rows) (assoc :offset 25 :rows [(assoc row :row-number 26)]))}]))]
       (is (= {:db done} (events/change-page done [:imports/page :next])))
       (is (= 0 (get-in (events/change-page done [:imports/page :previous]) [:imports/page :offset]))))
-    (is (= "9999999999999999,9999" (views/money (get-in row [:payload :amount]))))))
+    (is (= "9999999999999999.9999" (get-in row [:payload :amount])))))
+
+(deftest polish-display-keeps-exact-decimal-rounding-and-hides-technical-details
+  (doseq [[raw expected] [["10.0000" "10,00"] ["30" "30,00"] ["1.235" "1,24"]
+                          ["-1.235" "-1,24"] ["-0.004" "0,00"] ["9999999999999999.9999" "10000000000000000,00"]]]
+    (is (= expected (display/amount raw))))
+  (is (= "02.01.2026" (display/calendar-date "2026-01-02")))
+  (is (= "Wiersz 1" (display/source-row batch row)))
+  (is (= "Arkusz 1, wiersz 1" (display/source-row (assoc batch :original-filename "sample.XLSX") row)))
+  (let [item (assoc row :ordinal 1 :kind "new-payment"
+                    :payload {:amount "125.0000" :received-on "2026-01-02" :target-id id :donation-id other-id
+                              :evidence "Automatyczna analiza bank-exact-identity-v2; waluta potwierdzona dla pliku: PLN."})
+        markup (pr-str (decisions/preview-item item batch))
+        report (pr-str (views/report-table {:batch batch :rows [row] :policy {:currency "PLN"}}))]
+    (doseq [visible ["125,00" "02.01.2026" "Wiersz 1" "Dopasowano automatycznie. Waluta"]]
+      (is (.includes markup visible)))
+    (doseq [hidden [id other-id "bank-exact-identity-v2"]]
+      (is (not (.includes markup hidden))))
+    (is (.includes report "PLN"))
+    (is (not (.includes report "Arkusz")))))
 
 (deftest failed-attempt-requires-explicit-confirmation-and-reselected-file
   (let [db (:db (events/finished (:db (started)) [:imports/finished 2 {:error :invalid-file :batch failed-batch :batch-id id}]))

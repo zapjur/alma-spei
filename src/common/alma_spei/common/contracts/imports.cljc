@@ -51,6 +51,8 @@
 (defn errors [schema value] (validation/errors schema value messages))
 
 (def source-text [:string {:max 4096}])
+(def column-count-error
+  [:map {:closed true} [:row positive-integer] [:expected [:= 4]] [:actual [:int {:min 5 :max safe-maximum}]]])
 (def row-payload
   [:map {:closed true}
    [:date [:maybe :string]] [:sender source-text] [:description source-text]
