@@ -103,3 +103,17 @@
     (is (= -1 (.read input (byte-array 8))))
     (is (= -1 (.read input)))
     (is (= 0 (.read input (byte-array 0))))))
+
+(deftest ambiguous-bank-csv-amounts-retain-source-text-without-a-financial-value
+  (let [amounts ["1.000" "25.500" " -999.999 " "+123.456" "0.125" "1234.567" "1,000" "1000" "1.0000"]
+        result (csv (str/join "\n" (map #(str "2026-01-02;Synthetic Sender;;" %) amounts)) ";")
+        rows (:rows result)]
+    (is (= (mapv str/trim amounts) (mapv #(get-in % [:payload :source-amount]) rows)))
+    (is (= (repeat 4 ["ambiguous-amount"]) (map :validation-codes (take 4 rows))))
+    (is (= [nil nil nil nil "0.125" "1234.567" "1.000" "1000" "1.0000"]
+           (mapv #(get-in % [:payload :amount]) rows)))
+    (is (every? #(= "valid" (:validation-state %)) (drop 4 rows))))
+  (let [parts (fixture/entries {:sheet (str/replace fixture/sample-sheet "12.3400" "1.000")})
+        row (first (:rows (xlsx parts)))]
+    (is (= "valid" (:validation-state row)))
+    (is (= "1.000" (get-in row [:payload :amount])))))

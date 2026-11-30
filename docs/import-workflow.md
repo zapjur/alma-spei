@@ -220,3 +220,14 @@ remain visible through the paged rows endpoint with Polish errors.
 
 Master and tax uploads create staging records. The bank review and commit
 workflow continues to accept bank batches.
+
+## Task #68 upload and validation UI
+
+The import screen offers bank statement, master database, and 1.5% tax
+designation uploads. It displays Polish format instructions and a paged
+validation report for the selected source. The tax report keeps taxpayer
+and spouse details in separate columns and labels anonymous entries.
+
+The bank workflow continues to collect source currency and open automatic
+reconciliation. Master and tax uploads end at the validation report. A
+retry keeps the original source and requires explicit confirmation.
