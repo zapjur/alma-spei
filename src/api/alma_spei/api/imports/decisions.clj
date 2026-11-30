@@ -63,6 +63,21 @@
 (defn decision-response [tx batch locator]
   {:catalog-version (catalog/version tx) :batch (imports/public-batch (batches/batch-row tx batch)) :row (imports/public-row (row! tx batch locator))
    :decision (public-decision (repository/decision tx batch (:worksheet locator) (:row locator)))})
+(defn same-file-match? [locator input row kept-row kept catalog-version]
+  (let [reference (get-in input [:financial :duplicate-of])
+        fields [:kind :donor-id :proposal-id :target-version]]
+    (and reference kept-row (:complete kept)
+         (not= (select-keys reference [:worksheet :row]) locator)
+         (= "valid" (:validation-state kept-row))
+         (= (:version reference) (:version kept))
+         (= catalog-version (:accepted-catalog-version kept))
+         (= "new" (get-in kept [:financial :disposition]))
+         (= (select-keys input fields) (select-keys kept fields))
+         (= (get-in input [:financial :currency]) (get-in kept [:financial :currency]))
+         (some? (:amount row)) (some? (get-in kept-row [:payload :amount]))
+         (= (:date row) (get-in kept-row [:payload :date]))
+         (= (bigdec (:amount row)) (bigdec (get-in kept-row [:payload :amount]))))))
+
 (defn write! [ds token csrf action id subject locator input]
   (jdbc/with-transaction [tx ds]
     (let [principal (auth/authorize! tx token false false)
@@ -100,6 +115,12 @@
                     (when-not (payment-matches? (repository/payment tx (uuid! (:donation-id input))) (uuid! (:donor-id input))
                                                 (:payload (imports/public-row row)) (:financial input) (:donation-version input))
                       (imports/fail! 409 "duplicate-mismatch" "Wskazana wpłata nie odpowiada danym wiersza.")))
+                _ (when-let [{:keys [worksheet] kept-number :row} (get-in input [:financial :duplicate-of])]
+                    (let [kept (public-decision (repository/decision tx batch-id worksheet kept-number))
+                          kept-row (some-> (batches/staged-row tx batch-id worksheet kept-number) imports/public-row)]
+                      (when-not (same-file-match? locator input (:payload (imports/public-row row))
+                                                  kept-row kept (:catalog-version input))
+                        (imports/fail! 409 "stale-row-duplicate" (get contract/blocker-messages "stale-row-duplicate")))))
                 fields (mapv first contract/decision-fields)]
             (when-not (and (= (select-keys before fields) (select-keys input fields))
                            (= (:accepted-catalog-version before) (when (contract/complete? input) (:catalog-version input))))

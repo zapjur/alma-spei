@@ -194,6 +194,7 @@
                  "UPDATE import_backup_runs SET expires_at=now()" "UPDATE donors SET import_batch_id=NULL"]]
       (is (= "42501" (try (repository/query (review/ds) [sql]) nil (catch SQLException e (.getSQLState e))))))
     (let [cfg (migrations/migration-config (:migrator database/*database*))]
+      (migratus/down cfg 202611300001)
       (migratus/down cfg 202611220001)
       (is (thrown? Exception (migratus/down cfg 202611150002))))
     (is (= 1 (count-of "donation_reversals")))))
@@ -213,6 +214,37 @@
     (is (= 200 (:status (undo! result))))
     (is (= [1 0] (mapv count-of ["active_donations" "donation_reversals"])))
     (is (true? (:is-active (repository/one (review/ds) ["SELECT is_active FROM donors WHERE id=?" (UUID/fromString (:id donor))]))))))
+
+(deftest same-file-duplicate-uses-the-kept-payment-and-reverses-it-once
+  (let [donor (donor-fixture/create-donor "Synthetic same-file donor" true)
+        batch (review/batch (str "2026-01-02;Synthetic sender;First export row;12.34\n"
+                                 "2026-01-02;Synthetic sender;Repeated export row;12.3400\n"))
+        kept (successful (call :put (review/path batch "/rows/1/2/decision") (review/input batch donor)))
+        reference {:worksheet 1 :row 2 :version (get-in kept [:decision :version])}
+        evidence "Synthetic bank export confirms the transfer was repeated"
+        saved (successful (review/save (:batch kept)
+                                       (assoc (review/input (:batch kept) donor) :financial
+                                              (assoc review/financial :disposition "same-file" :duplicate-of reference :evidence evidence))))
+        batch (:batch saved)
+        preview (:preview (successful (review/preview batch)))
+        planned-items (:items (successful (call :get (review/path batch (str "/previews/" (:id preview) "/items?limit=10")) nil)))
+        planned-duplicate (some #(when (= "duplicate-reference" (:kind %)) %) planned-items)
+        receipt (:backup (successful (call :post (review/path batch (str "/previews/" (:id preview) "/backup"))
+                                           {:batch-version (:version batch) :catalog-version (:catalog-version preview)})))
+        result (call :post "/api/imports/commit" {:batch-id (:id batch) :batch-version (:version batch) :preview-id (:id preview)
+                                                  :catalog-version (:catalog-version preview) :effect-digest (:effect-digest preview)
+                                                  :backup-id (:id receipt) :confirmed true})
+        items (:items (successful (call :get (review/path batch "/commit-items?limit=10") nil)))
+        duplicate (some #(when (= "duplicate-reference" (:kind %)) %) items)]
+    (is (= 200 (:status result)))
+    (is (= 1 (get-in result [:body :commit :summary :new-payments])))
+    (is (= reference (get-in planned-duplicate [:payload :duplicate-of])))
+    (is (= evidence (get-in planned-duplicate [:payload :evidence])))
+    (is (= reference (get-in duplicate [:snapshot :duplicate-of])))
+    (is (= evidence (get-in duplicate [:snapshot :evidence])))
+    (is (= 1 (count-of "active_donations")))
+    (is (= 200 (:status (undo! result))))
+    (is (= [0 1] (mapv count-of ["active_donations" "donation_reversals"])))))
 
 (deftest cross-batch-live-review-reference-blocks-undo
   (let [result (commit! (plan!)) id (first (ids "donors"))
@@ -297,6 +329,7 @@
   (let [donor (donor-fixture/create-donor "Synthetic legacy donor" true) batch (review/batch)
         saved (successful (review/save batch (review/input batch donor)))
         cfg (migrations/migration-config (:migrator database/*database*)) id (UUID/randomUUID)]
+    (migratus/down cfg 202611300001)
     (migratus/down cfg 202611220001)
     (migratus/down cfg 202611150002)
     (repository/query (:migrator database/*database*)
