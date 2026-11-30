@@ -9,7 +9,7 @@
             [migratus.core :as migratus]
             [next.jdbc :as jdbc])
   (:import [java.net ServerSocket URI]
-           [java.net.http HttpClient HttpRequest HttpResponse$BodyHandlers]
+           [java.net.http HttpClient HttpRequest HttpResponse HttpResponse$BodyHandlers]
            [java.util UUID]))
 
 (def ^:dynamic *database* nil)
@@ -87,10 +87,15 @@
     (is (nil? (:probe (first (jdbc/execute! ds ["SELECT to_regclass('public.failed_probe') AS probe"])))))))
 
 (defn free-port [] (with-open [socket (ServerSocket. 0)] (.getLocalPort socket)))
-(defn status [port path]
-  (.statusCode (.send (HttpClient/newHttpClient)
-                      (-> (HttpRequest/newBuilder (URI/create (str "http://127.0.0.1:" port path))) .GET .build)
-                      (HttpResponse$BodyHandlers/ofString))))
+(defn response [port path]
+  (.send (HttpClient/newHttpClient)
+         (-> (HttpRequest/newBuilder (URI/create (str "http://127.0.0.1:" port path))) .GET .build)
+         (HttpResponse$BodyHandlers/ofString)))
+
+(defn check-http [port path expected-status]
+  (let [^HttpResponse result (response port path)]
+    (is (= expected-status (.statusCode result)))
+    (is (.isEmpty (.allValues (.headers result) "Server")))))
 
 (deftest lifecycle-and-real-http
   (let [port (free-port)
@@ -99,10 +104,12 @@
     (dotimes [_ 2]
       (let [running (system/start! settings)]
         (try
-          (is (= 200 (status port "/api/health/live")))
-          (is (= 503 (status port "/api/health/ready")))
+          (check-http port "/api/health/live" 200)
+          (check-http port "/" 200)
+          (check-http port "/api/missing" 404)
+          (check-http port "/api/health/ready" 503)
           (migratus/migrate (migrations/migration-config (:migrator *database*)))
-          (is (= 200 (status port "/api/health/ready")))
+          (check-http port "/api/health/ready" 200)
           (dotimes [_ 8] (rollback-latest! (migrations/migration-config (:migrator *database*))))
           (finally (system/stop! running)))))))
 
