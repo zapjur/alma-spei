@@ -48,9 +48,10 @@
                                             :donation-id (:id payment) :proposal-id (when (= kind "new-donor") target)
                                             :donor-version (:version donor) :donation-version (:version payment) :snapshot snapshot}))))))
 (defn execute! [ds settings token csrf input]
-  (imports/validate! contract/commit-input input)
   (jdbc/with-transaction [tx ds]
-    (let [actor (execution/authorize! tx token csrf) batch-id (decisions/uuid! (:batch-id input))]
+    (let [actor (execution/authorize! tx token csrf)
+          _ (imports/validate! contract/commit-input input)
+          batch-id (decisions/uuid! (:batch-id input))]
       (catalog/lock! tx)
       (if-let [previous (repository/commit-row tx batch-id)]
         (do (execution/replay! previous input) (execution/outcome tx batch-id))

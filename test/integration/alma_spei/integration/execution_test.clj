@@ -366,6 +366,43 @@
       (is (= [{:code "dependent-records" :entity-id (str donor)}] (get-in undo [:body :blockers])))
       (is (= 1 (count-of "active_donations"))))))
 
+(deftest protected-mutations-authorize-before-reading-the-request-body
+  (let [id (str (UUID/randomUUID))
+        backup-path (str "/api/imports/" id "/previews/" id "/backup")
+        import-paths ["/api/imports/commit" "/api/imports/undo-last" backup-path]
+        password-path "/api/auth/password"
+        headers (assoc (fixture/headers) "content-type" "application/json")
+        anonymous (assoc headers "cookie" (str "alma-csrf=" (:csrf fixture/*context*)))
+        check-denied (fn [paths request-headers status code]
+                       (doseq [path paths
+                               body-text ["{}" "{" (apply str (repeat 16385 "x"))]]
+                         (let [read-count (atom 0)
+                               body (proxy [java.io.ByteArrayInputStream] [(.getBytes body-text "UTF-8")]
+                                      (readNBytes
+                                        ([n] (swap! read-count inc) (proxy-super readNBytes n))
+                                        ([bytes off len] (swap! read-count inc) (proxy-super readNBytes bytes off len))))
+                               response (review/call :post path nil {:headers request-headers :body body})]
+                           (is (= status (:status response)))
+                           (is (= code (get-in response [:body :code])))
+                           (is (nil? (get-in response [:body :errors])))
+                           (is (zero? @read-count)))))]
+    (check-denied (conj import-paths password-path) anonymous 401 "unauthenticated")
+    (repository/query (review/ds) ["INSERT INTO local_credentials(user_id,password_hash,password_change_required) VALUES (?,'synthetic-unused-hash',true)"
+                                   (:actor fixture/*context*)])
+    (check-denied import-paths headers 403 "password-change-required")
+    (is (= 422 (:status (review/call :post password-path {}))))
+    (is (= "malformed-body"
+           (get-in (review/call :post password-path nil
+                                {:headers headers :body (java.io.ByteArrayInputStream. (.getBytes "{" "UTF-8"))})
+                   [:body :code])))
+    (repository/query (review/ds) ["UPDATE local_credentials SET password_change_required=false"])
+    (doseq [path import-paths]
+      (is (= "validation" (get-in (review/call :post path {}) [:body :code])))
+      (is (= "malformed-body"
+             (get-in (review/call :post path nil
+                                  {:headers headers :body (java.io.ByteArrayInputStream. (.getBytes "{" "UTF-8"))})
+                     [:body :code]))))))
+
 (deftest donor-management-changes-block-undo-of-an-affected-import
   (let [result (commit! (plan!))
         donor (str (first (ids "donors")))

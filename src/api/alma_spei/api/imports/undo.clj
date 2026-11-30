@@ -50,9 +50,10 @@
         after (donors/archive! tx id actor)]
     (audit/record! tx actor id "archive" (audit/changes before after))))
 (defn execute! [ds token csrf input]
-  (imports/validate! contract/undo-input input)
   (jdbc/with-transaction [tx ds]
-    (let [actor (execution/authorize! tx token csrf) batch-id (decisions/uuid! (:batch-id input))]
+    (let [actor (execution/authorize! tx token csrf)
+          _ (imports/validate! contract/undo-input input)
+          batch-id (decisions/uuid! (:batch-id input))]
       (catalog/lock! tx)
       (let [commit (repository/commit-row tx batch-id)]
         (when-not (and commit (= (:commit-id input) (str (:id commit))))
