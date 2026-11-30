@@ -175,3 +175,9 @@ The service uses the canonical catalogue lock and the existing revision
 triggers. A merge or archive touching records of the latest import can make
 its undo ineligible. This service does not allocate tax evidence or change
 correspondence membership.
+
+Task #70 exposes merge and archive via `POST /api/donors/:id/merge` and
+`POST /api/donors/:id/archive`. Both require a full staff session, matching
+Origin, and session-bound CSRF. The merge route returns the updated source
+and target profiles and the number of reassigned payments. The archive
+route returns the archived profile.

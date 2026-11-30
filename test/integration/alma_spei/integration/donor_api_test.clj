@@ -224,10 +224,12 @@
                             payment source-id actor]))
     (let [revision (catalog/version ds)
           before (repository/query ds ["SELECT id,amount,currency,received_on,created_by,created_at FROM donations ORDER BY id"])
-          result (donor-action :merge source (merge-input source target {:street "source"}))
+          response (call :post (str (donor-path source) "/merge") (merge-input source target {:street "source"}))
+          result (:body response)
           line (repository/one ds ["SELECT source_donor_id,target_donor_id FROM donor_merges"])
           source-audit (:events (donor-action :history source {}))
           target-audit (:events (donor-action :history target {}))]
+      (is (= 200 (:status response)))
       (is (validation/valid? contract/merge-response result))
       (is (= 2 (:moved-donations result)))
       (is (= [false 2] ((juxt :is-active :version) (:source result))))
@@ -283,3 +285,45 @@
       (deliver gate true)
       (is (= #{:ok "stale-donor"} #{(deref first-request 10000 :timeout)
                                     (deref second-request 10000 :timeout)})))))
+
+(deftest management-routes-require-active-staff-and-session-bound-csrf
+  (let [source (create! profile)
+        target (create! profile)
+        {:keys [ds actor csrf token settings]} *context*
+        other (auth-http/signed-csrf (:csrf-secret settings))
+        headers {"accept" "application/json" "content-type" "application/json" "origin" (:origin settings)
+                 "x-csrf-token" csrf "cookie" (str "alma-session=" token "; alma-csrf=" csrf)}
+        endpoints [[(str (donor-path source) "/archive") {:version 1}]
+                   [(str (donor-path source) "/merge") (merge-input source target {})]]]
+    (doseq [[endpoint input] endpoints]
+      (is (= 401 (:status (call :post endpoint input {:headers (assoc headers "cookie" (str "alma-csrf=" csrf))}))))
+      (is (= 403 (:status (call :post endpoint input {:headers (dissoc headers "x-csrf-token")}))))
+      (is (= 403 (:status (call :post endpoint input {:headers (assoc headers "origin" "http://invalid.example")}))))
+      (is (= 403 (:status (call :post endpoint input {:headers (assoc headers "x-csrf-token" other
+                                                                      "cookie" (str "alma-session=" token "; alma-csrf=" other))})))))
+    (repository/query ds ["INSERT INTO local_credentials(user_id,password_hash,password_change_required) VALUES (?,'synthetic-unused-hash',true)" actor])
+    (doseq [[endpoint input] endpoints]
+      (let [response (call :post endpoint input)]
+        (is (= 403 (:status response)))
+        (is (= "password-change-required" (get-in response [:body :code])))))
+    (is (= 0 (:total (repository/one ds ["SELECT count(*) AS total FROM donor_merges"]))))
+    (is (= 2 (:total (repository/one ds ["SELECT count(*) AS total FROM donors WHERE is_active"]))))))
+
+(deftest management-routes-return-safe-errors-for-invalid-and-stale-requests
+  (let [source (create! profile)
+        target (create! profile)
+        input (merge-input source target {})
+        merge-path (str (donor-path source) "/merge")
+        target-archive-path (str (donor-path target) "/archive")]
+    (doseq [[endpoint request expected-status code]
+            [[merge-path (assoc input :target-id (:id source)) 400 "same-donor"]
+             [merge-path (assoc input :target-version 9) 409 "stale-donor"]
+             [target-archive-path {:version "1"} 400 "validation"]]]
+      (let [response (call :post endpoint request)]
+        (is (= expected-status (:status response)))
+        (is (= code (get-in response [:body :code])))
+        (is (not (str/blank? (get-in response [:body :message]))))))
+    (is (= 200 (:status (call :post target-archive-path {:version 1}))))
+    (let [response (call :post merge-path (assoc input :target-version 2))]
+      (is (= 409 (:status response)))
+      (is (= {:code "archived-donor" :message "Wybrany profil jest zarchiwizowany."} (:body response))))))
