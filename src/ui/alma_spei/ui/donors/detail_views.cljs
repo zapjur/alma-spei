@@ -2,7 +2,7 @@
   (:require [alma-spei.ui.donors.detail-effects]
             [alma-spei.ui.donors.detail-events :as events]
             [alma-spei.ui.donors.labels :as labels]
-            [clojure.string :as str]
+            [alma-spei.ui.display :as display]
             [re-frame.core :as rf]))
 
 (defn focus-heading [element] (when element (.focus element)))
@@ -10,22 +10,18 @@
   (when (or (not (events/dirty? card)) (js/confirm "Wczytać aktualne dane i odrzucić niezapisane zmiany?"))
     (rf/dispatch [:donors/card-reload])))
 
-(defn date-label [value]
-  (str/join "." (reverse (str/split value #"-"))))
-(defn time-label [value]
-  (let [date (js/Date. value)]
-    (if (js/isNaN (.getTime date)) "Nieznana data" (.toLocaleString date "pl-PL"))))
 (defn audit-label [field value]
   (cond (nil? value) "Brak danych"
         (= "" value) "Pusty tekst"
         (= field "entity-type") (get labels/entity-types value value)
+        (= field "is-active") (if value "Aktywny" "Archiwalny")
         (boolean? value) (if value "Tak" "Nie")
         :else value))
 
 (defn read-error [error retry refresh-session]
   [:div {:role "alert"}
    [:p (case error :not-found "Nie znaleziono darczyńcy. Wróć do listy."
-             :unauthenticated "Sesja wygasła. Zaloguj się ponownie."
+             :unauthenticated display/session-ended
              :forbidden "Nie można wyświetlić danych. Odśwież sesję."
              :invalid-response "Nie udało się odczytać danych darczyńcy. Spróbuj ponownie."
              "Nie udało się pobrać danych. Sprawdź połączenie i spróbuj ponownie.")]
@@ -58,8 +54,8 @@
              [:caption "Wpłaty — tylko do odczytu"]
              [:thead [:tr [:th {:scope "col"} "Data wpływu"] [:th {:scope "col"} "Kwota"] [:th {:scope "col"} "Waluta"]]]
              [:tbody (for [payment rows]
-                       ^{:key (:id payment)} [:tr [:td (date-label (:received-on payment))]
-                                              [:td {:class "donor-amount"} (str/replace (:amount payment) "." ",")]
+                       ^{:key (:id payment)} [:tr [:td (display/calendar-date (:received-on payment))]
+                                              [:td {:class "donor-amount"} (display/amount (:amount payment))]
                                               [:td (:currency payment)]])]]]))
      [page-controls card :payments "historii wpłat"]]))
 
@@ -76,7 +72,7 @@
               ^{:key (:id event)}
               [:article
                [:h4 (get labels/actions (:action event))]
-               [:p [:time {:date-time (:occurred-at event)} (time-label (:occurred-at event))]
+               [:p [:time {:date-time (:occurred-at event)} (display/timestamp (:occurred-at event))]
                 " · " (:actor-name event)]
                [:table {:class "donor-change-table"}
                 [:caption "Zmienione pola"]
@@ -115,7 +111,7 @@
      (when-let [error (:save-error card)]
        [:div {:role "alert"}
         [:p (case error
-              :conflict "Dane darczyńcy zostały zmienione przez inną osobę. Twoje zmiany nie zostały zapisane. Zachowaj potrzebne zmiany z formularza, a następnie wczytaj aktualne dane."
+              :conflict "Dane darczyńcy zmieniły się od otwarcia formularza. Twoje zmiany nie zostały zapisane. Zachowaj potrzebne zmiany z formularza, a następnie wczytaj aktualne dane."
               :uncertain "Nie udało się potwierdzić zapisu. Odśwież kartę, aby sprawdzić, czy zmiany zostały zapisane."
               :not-found "Nie znaleziono darczyńcy. Zmiany nie zostały zapisane."
               :too-large "Dane formularza są zbyt długie. Skróć wpisane wartości."

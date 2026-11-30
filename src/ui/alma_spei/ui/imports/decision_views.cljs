@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.decision-views
-  (:require [alma-spei.ui.imports.decision-events :as events]
+  (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.imports.decision-events :as events]
             [alma-spei.ui.imports.navigation :as navigation]
             [alma-spei.ui.imports.execution-location :as execution-location]
             [alma-spei.ui.imports.decision-effects]
@@ -21,6 +22,12 @@
   (when (:error state) [:p {:role "alert"} (get errors (:error state) "Nie udało się zapisać danych weryfikacji.")]))
 (defn value-text [value]
   (cond (nil? value) "—" (true? value) "Tak" (false? value) "Nie" (string? value) (if (str/blank? value) "—" (get {"unresolved" "Nierozstrzygnięty" "existing-donor" "Profil w bazie" "new-proposal" "Proponowany profil" "new" "Nowa wpłata" "existing" "Wpłata już ujęta"} value value)) :else (str value)))
+(defn evidence-label [value]
+  (some-> value
+          (str/replace #"^Automatyczna analiza bank-exact-identity-v[0-9]+;" "Dopasowano automatycznie.")
+          (str/replace #"^Tożsamość potwierdzona przez użytkownika; analiza bank-exact-identity-v[0-9]+;" "Darczyńcę potwierdzono ręcznie.")
+          (str/replace #"^(Dopasowano automatycznie\.|Darczyńcę potwierdzono ręcznie\.) waluta" "$1 Waluta")))
+
 (defn aux-pager [op {:keys [status data]}]
   (when data
     [:nav {:class "import-pagination" :aria-label (str "Strony: " (get {:proposals "propozycje" :payments "wpłaty" :events "historia" :blockers "braki" :items "podgląd"} op))}
@@ -73,7 +80,7 @@
       [:input {:id "decision-currency" :value (:currency financial) :max-length 3 :auto-complete "off" :placeholder "np. PLN"
                :on-change #(rf/dispatch [:decision/field [:financial :currency] (.. % -target -value)])}]]
      [:label {:for "decision-evidence"} "Na jakiej podstawie potwierdzasz walutę i brak podwójnego ujęcia?"
-      [:textarea {:id "decision-evidence" :value (:evidence financial) :max-length 500
+      [:textarea {:id "decision-evidence" :value (evidence-label (:evidence financial)) :max-length 500
                   :placeholder "Np. wyciąg z rachunku PLN; sprawdzono wcześniejsze importy i wpłaty darczyńcy."
                   :on-change #(rf/dispatch [:decision/field [:financial :evidence] (.. % -target -value)])}]]
      [:label {:for "decision-disposition"} "Jak ująć wpłatę?"
@@ -89,7 +96,7 @@
         (when (= :loading (:status payments)) [:p {:role "status"} "Pobieranie wpłat…"])
         (for [payment (get-in payments [:data :payments])]
           ^{:key (:id payment)} [:p
-                                 [:span (str (:received-on payment) " · " (str/replace (:amount payment) "." ",") " " (:currency payment))]
+                                 [:span (str (display/calendar-date (:received-on payment)) " · " (display/amount (:amount payment)) " " (:currency payment))]
                                  [:button {:type "button" :on-click #(rf/dispatch [:decision/payment (:id payment)])} "Wskaż tę wpłatę jako już ujętą"]])
         (when (get-in payments [:data]) [aux-pager :payments payments])])
      (when (:donation-id draft) [:p (str "Wskazana istniejąca wpłata: " (:donation-id draft))])
@@ -130,7 +137,7 @@
         [:button {:type "button" :on-click #(when (allow-leave!) (rf/dispatch [:decision/reload]))} "Wczytaj aktualną decyzję"]])
      (when current
        [:p {:class "decision-saved" :role "status"}
-        (str "Zapisano: " (or (:reviewer-name current) (:reviewer-id current)) " · " (.toLocaleString (js/Date. (:reviewed-at current)) "pl-PL")
+        (str "Zapisano: " (or (:reviewer-name current) "Nieznany użytkownik") " · " (display/timestamp (:reviewed-at current))
              " · " (if (:complete current) "przelew sprawdzony" "sprawdzenie nieukończone"))])
      (when chosen?
        [:<>
@@ -150,16 +157,20 @@
                   :on-click #(when (js/confirm "Wyczyścić zapisaną decyzję? Historia pozostanie zachowana.") (rf/dispatch [:decision/save csrf true]))} "Wyczyść przypisanie"]])]))
 (def kind-labels {"new-donor" "Nowy proponowany darczyńca" "existing-donor-reference" "Istniejący profil — bez zmian pól"
                   "new-payment" "Nowa wpłata" "duplicate-reference" "Wpłata już ujęta — bez ponownego dodania"})
-(defn preview-item [item]
+(defn preview-item [item batch & [applied?]]
   (let [payload (:payload item) profile (or (:profile payload) (get-in payload [:donor]))]
     [:article {:class "preview-item"}
-     [:h5 (str (:ordinal item) ". " (get kind-labels (:kind item)))]
-     (when (:row-number item) [:p (str "Arkusz " (:worksheet-index item) ", wiersz " (:row-number item))])
+     [:h5 (str (:ordinal item) ". " (if (and applied? (= "new-donor" (:kind item))) "Utworzony profil darczyńcy" (get kind-labels (:kind item))))]
+     (when (:row-number item) [:p (display/source-row batch item)])
      (if profile
        [:dl (for [field [:entity-type :name :city :first-name :street :postal-code :province]]
               ^{:key field} [:div [:dt (get labels/fields field)] [:dd (if (= field :entity-type) (get labels/entity-types (get profile field)) (value-text (get profile field)))]])]
-       [:dl (for [[field label] [[:target-label "Darczyńca"] [:target-id "Identyfikator wybranego profilu / propozycji"] [:received-on "Data wpłaty"] [:amount "Kwota"] [:currency "Waluta"] [:evidence "Potwierdzenie i rozstrzygnięcie"] [:donation-id "Istniejąca wpłata"]]]
-              ^{:key field} [:div [:dt label] [:dd (if (= field :amount) (str/replace (or (get payload field) "") "." ",") (value-text (get payload field)))]])])]))
+       [:dl (for [[field label] [[:target-label "Darczyńca"] [:received-on "Data wpłaty"] [:amount "Kwota"] [:currency "Waluta"] [:evidence "Potwierdzenie i rozstrzygnięcie"]]]
+              ^{:key field} [:div [:dt label] [:dd (value-text (case field
+                                                                 :amount (display/amount (:amount payload))
+                                                                 :received-on (display/calendar-date (:received-on payload))
+                                                                 :evidence (evidence-label (:evidence payload))
+                                                                 (get payload field)))]])])]))
 (defn history-panel [state]
   (let [history (get-in state [:aux :events])]
     [:section
@@ -169,12 +180,14 @@
        ^{:key (:id event)}
        [:article {:class "decision-history"}
         [:p (str (get {"proposal-created" "Utworzenie propozycji" "proposal-updated" "Zmiana propozycji" "decision-saved" "Zapis decyzji" "decision-cleared" "Wyczyszczenie decyzji" "preview-created" "Przygotowanie podglądu"} (:event-type event))
-                 " · " (:actor-name event) " · " (.toLocaleString (js/Date. (:occurred-at event)) "pl-PL"))]
-        (when (:row-number event) [:p (str "Arkusz " (:worksheet-index event) ", wiersz " (:row-number event))])
+                 " · " (:actor-name event) " · " (display/timestamp (:occurred-at event)))]
+        (when (:row-number event) [:p (display/source-row (get-in state [:work :batch]) event)])
         (for [[path label] [[[:profile :name] "Nazwa profilu"] [[:profile :city] "Miejscowość"] [[:kind] "Rodzaj decyzji"]
                             [[:target-label] "Wybrany profil"] [[:financial :currency] "Waluta"] [[:financial :evidence] "Uzasadnienie"]
                             [[:financial :disposition] "Ujęcie wpłaty"] [[:complete] "Kompletność"]]
-              :let [before (get-in (:before event) path) after (get-in (:after event) path)] :when (not= before after)]
+              :let [format-value (if (= path [:financial :evidence]) evidence-label identity)
+                    before (format-value (get-in (:before event) path))
+                    after (format-value (get-in (:after event) path))] :when (not= before after)]
           ^{:key (str path)} [:p (str label ": " (value-text before) " → " (value-text after))])
         (when (:preview-id event) [:button {:type "button" :on-click #(rf/dispatch [:decision/open-preview (:preview-id event)])} "Otwórz ten podgląd"])])
      [aux-pager :events history]]))
@@ -205,10 +218,10 @@
           [:a {:href (execution-location/fragment {:mode :confirm :batch-id (:batch-id metadata) :preview-id (:id metadata) :offset 0}) :class "button-primary"} "Przejdź do zatwierdzenia"])
         [:p (str "Nowe profile: " (get-in metadata [:summary :new-donors]) ", nowe wpłaty: " (get-in metadata [:summary :new-payments])
                  ", już ujęte wpłaty: " (get-in metadata [:summary :duplicate-references]) ".")]
-        (for [total (get-in metadata [:summary :totals])] ^{:key (:currency total)} [:p (str "Nowe wpłaty: " (str/replace (:amount total) "." ",") " " (:currency total))])
+        (for [total (get-in metadata [:summary :totals])] ^{:key (:currency total)} [:p (str "Nowe wpłaty: " (display/amount (:amount total)) " " (:currency total))])
         [:button {:type "button" :on-click #(rf/dispatch [:decision/open-preview (:id metadata)])} "Sprawdź aktualność podglądu"]
         [error-text items]
-        (for [item (get-in items [:data :items])] ^{:key (:ordinal item)} [preview-item item])
+        (for [item (get-in items [:data :items])] ^{:key (:ordinal item)} [preview-item item (get-in state [:work :batch])])
         [aux-pager :items items]])]))
 (defn panel [state csrf]
   (r/with-let [before-unload (fn [event]

@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.execution-views
-  (:require [alma-spei.common.contracts.execution :as contract]
+  (:require [alma-spei.ui.display :as display]
+            [alma-spei.common.contracts.execution :as contract]
             [alma-spei.ui.imports.execution-events :as events]
             [alma-spei.ui.imports.execution-effects]
             [alma-spei.ui.imports.execution-location :as location]
@@ -16,7 +17,6 @@
              :unavailable "Nie udało się pobrać danych. Sprawdź połączenie i spróbuj ponownie."
              :not-found "Nie znaleziono wskazanego importu lub podglądu."})
 (def sources {"bank" "Przelewy bankowe" "master" "Baza główna" "tax" "Odpis podatkowy"})
-(defn date-text [value] (if value (.toLocaleString (js/Date. value) "pl-PL") "—"))
 (defn error-panel [slot retry]
   (when (:error slot) [:div {:role "alert"} [:p (get errors (:error slot) "Nie można kontynuować tej czynności.")]
                        (when retry [:button {:type "button" :on-click retry} "Odśwież dane"])]))
@@ -34,7 +34,7 @@
 (defn batch-context [batch uploader]
   [:dl {:class "import-summary"}
    (for [[label value] [["Plik" (:original-filename batch)] ["Źródło" (get sources (:source-type batch))] ["Próba" (:attempt-number batch)]
-                        ["Przesłał(a)" uploader] ["Data przesłania" (date-text (:created-at batch))] ["Stan" (get uploads/states (:state batch))]
+                        ["Osoba przesyłająca" uploader] ["Data przesłania" (display/timestamp (:created-at batch))] ["Stan" (get uploads/states (:state batch))]
                         ["Wiersze z danymi" (or (:total-rows batch) "Nie ustalono")] ["Poprawne technicznie" (or (:valid-rows batch) "Nie ustalono")]
                         ["Wiersze z błędami" (or (:invalid-rows batch) "Nie ustalono")] ["Zapisane kompletne decyzje" (or (:reviewed-rows batch) "Nie ustalono")]]]
      ^{:key label} [:div [:dt label] [:dd value]])])
@@ -42,7 +42,7 @@
   [:section {:class "execution-summary"}
    [:h3 "Zakres importu"]
    [:p (str "Nowe profile: " (:new-donors data) ", nowe wpłaty: " (:new-payments data) ", wpłaty już ujęte: " (:duplicate-references data) ".")]
-   (for [total (:totals data)] ^{:key (:currency total)} [:p (str "Nowe wpłaty: " (uploads/money (:amount total)) " " (:currency total))])
+   (for [total (:totals data)] ^{:key (:currency total)} [:p (str "Nowe wpłaty: " (display/amount (:amount total)) " " (:currency total))])
    (when (empty? (:totals data)) [:p "Brak nowych wpłat do dodania."])
    [:p "Istniejące profile pozostają bez zmian pól. Kwoty różnych walut nie są sumowane."]])
 (defn action-status [state csrf]
@@ -69,7 +69,7 @@
        ^{:key (:id batch)}
        [:article {:class "execution-history-entry"}
         [:div {:class "history-entry-heading"} [:h3 (:original-filename batch)] [:span {:class "state-badge"} (get uploads/states (:state batch))]]
-        [:p (str (date-text (:created-at batch)) " · " (get uploaders (:created-by batch)))]
+        [:p (str (display/timestamp (:created-at batch)) " · " (get uploaders (:created-by batch)))]
         (when (= "bank" (:source-type batch))
           (if (= "review" (:state batch))
             [:a {:class "button-primary" :href (str "#review/" (:id batch) "/0")} "Kontynuuj sprawdzanie przelewów"]
@@ -98,7 +98,7 @@
         [:h3 "Wszystkie planowane zmiany"]
         [error-panel (:preview-items state) #(rf/dispatch [:execution/refresh :preview-items (get-in state [:route :offset])])]
         [loading (:preview-items state)]
-        (for [item (get-in state [:preview-items :data :items])] ^{:key (:ordinal item)} [decisions/preview-item item])
+        (for [item (get-in state [:preview-items :data :items])] ^{:key (:ordinal item)} [decisions/preview-item item (:batch data)])
         [page-controls state :preview-items :confirm]
         (cond
           (false? enabled?) [:div {:role "status" :class "notice notice-error"}
@@ -116,7 +116,7 @@
         [:button {:type "button" :class (when-not (events/valid-backup? state) "button-primary") :disabled (not (events/can-backup? state)) :on-click #(rf/dispatch [:execution/backup csrf])} "Przygotuj zatwierdzenie testowe"]
         (when backup
           [:div {:role "status"}
-           [:p (str "Potwierdzenie testowe: " (date-text (:completed-at backup)) ". Ważne do: " (date-text (:expires-at backup)) ".")]
+           [:p (str "Potwierdzenie testowe: " (display/timestamp (:completed-at backup)) ". Ważne do: " (display/timestamp (:expires-at backup)) ".")]
            (when-not (events/valid-backup? state) [:p "Potwierdzenie wygasło lub nie odpowiada temu podglądowi. Poproś jawnie o nowe."])])
         [:label {:class "execution-consent"}
          [:input {:id "execution-consent" :type "checkbox" :checked (true? (:consent state))
@@ -134,7 +134,7 @@
                 :on-cancel (fn [e] (.preventDefault e) (when-not busy? (rf/dispatch [:execution/cancel-undo])))}
        [:h3 {:id "undo-heading"} "Cofnąć ostatni import?"]
        [:p (get-in data [:batch :original-filename])]
-       [:p (str "Zatwierdzono: " (get-in data [:commit :actor-name]) " · " (date-text (get-in data [:commit :occurred-at])))]
+       [:p (str "Osoba zatwierdzająca: " (get-in data [:commit :actor-name]) " · " (display/timestamp (get-in data [:commit :occurred-at])))]
        [summary (get-in data [:commit :summary])]
        [:p {:id "undo-description"} "Nowe wpłaty znikną z aktywnej historii. Niezmienione profile utworzone przez ten import zostaną zarchiwizowane. Oryginalne dane, ślad zmian i historia importu pozostaną zachowane."]
        [:button {:type "button" :disabled busy? :on-click #(rf/dispatch [:execution/cancel-undo])} "Anuluj cofnięcie"]
@@ -142,11 +142,11 @@
        [action-status state csrf]])
     (finally (when-let [node @element] (when (.-open node) (.close node)))
              (when (and return-focus (.-isConnected return-focus)) (.focus return-focus)))))
-(defn applied-item [item undone?]
+(defn applied-item [item batch undone?]
   (let [snapshot (:snapshot item) profile (:donor snapshot) payment (:payment snapshot)
-        payload (if payment (assoc payment :target-label (:name profile) :target-id (:id profile)) {:profile profile})]
+        payload (if payment (assoc payment :target-label (:name profile)) {:profile profile})]
     [:div
-     [decisions/preview-item {:ordinal (:ordinal item) :kind (:kind item) :worksheet-index (:worksheet-index item) :row-number (:row-number item) :payload payload}]
+     [decisions/preview-item {:ordinal (:ordinal item) :kind (:kind item) :worksheet-index (:worksheet-index item) :row-number (:row-number item) :payload payload} batch true]
      (when (:reversed item) [:p "Wpłata wycofana z aktywnej historii; oryginalny zapis zachowano."])
      (when (and undone? (= "new-donor" (:kind item))) [:p "Profil utworzony przez ten import został zarchiwizowany przy cofnięciu."])]))
 (defn outcome-panel [state csrf]
@@ -163,29 +163,28 @@
         (when (= "review" (:state batch)) [:a {:href (str "#review/" (:id batch) "/0") :class "button-primary"} "Kontynuuj sprawdzanie przelewów"])
         (when commit
           [:section [:h3 "Zapisane zatwierdzenie"]
-           [:p (str "Zatwierdził(a): " (:actor-name commit) " · " (date-text (:occurred-at commit)))]
+           [:p (str "Osoba zatwierdzająca: " (:actor-name commit) " · " (display/timestamp (:occurred-at commit)))]
            [summary (:summary commit)]
            [:p "Potwierdzenie kopii było testowe; nie utworzono rzeczywistej kopii zapasowej."]
-           [:p (str "Potwierdzenie testowe: " (date-text (get-in commit [:backup :completed-at])))]
+           [:p (str "Potwierdzenie testowe: " (display/timestamp (get-in commit [:backup :completed-at])))]
            [link {:mode :confirm :batch-id (:id batch) :preview-id (:preview-id commit) :offset 0} "Otwórz oryginalny podgląd"]])
         (when undo
           [:section {:role "status"} [:h3 "Import został cofnięty"]
-           [:p (str "Cofnął/cofnęła: " (:actor-name undo) " · " (date-text (:occurred-at undo)))]
+           [:p (str "Osoba cofająca: " (:actor-name undo) " · " (display/timestamp (:occurred-at undo)))]
            [:p (str "Wycofane wpłaty: " (:reversed-payments undo) ", zarchiwizowane profile: " (:archived-donors undo) ". Historia pozostaje zachowana.")]])
         (when (= "undone" (:state batch)) [link {:mode :reimport :batch-id (:id batch)} "Wczytaj ten sam plik ponownie"])
         (when commit
           [:section [:h3 "Wszystkie zapisane efekty"]
            [error-panel (:applied state) #(rf/dispatch [:execution/refresh :applied (get-in state [:route :offset])])]
            [loading (:applied state)]
-           (for [item (get-in state [:applied :data :items])] ^{:key (:ordinal item)} [applied-item item (some? undo)])
+           (for [item (get-in state [:applied :data :items])] ^{:key (:ordinal item)} [applied-item item batch (some? undo)])
            [page-controls state :applied :batch]])
         [:section [:h3 "Możliwość cofnięcia"]
          [:p "Można cofnąć tylko najnowszy zatwierdzony import. Cofnięcie nie udostępnia starszych importów do dalszego cofania."]
          [:button {:type "button" :disabled (events/busy? state) :on-click #(rf/dispatch [:execution/refresh :eligibility 0])} "Sprawdź możliwość cofnięcia"]
          [error-panel eligibility #(rf/dispatch [:execution/refresh :eligibility 0])] [loading eligibility]
          (for [blocker (get-in eligibility [:data :blockers])]
-           ^{:key (str (:code blocker) (:entity-id blocker))} [:p {:role "status"} (get contract/conflict-messages (:code blocker) "Sprawdź powiązania importu.")
-                                                               (when (:entity-id blocker) [:span (str " Identyfikator rekordu: " (:entity-id blocker))])])
+           ^{:key (str (:code blocker) (:entity-id blocker))} [:p {:role "status"} (get contract/conflict-messages (:code blocker) "Sprawdź powiązania importu.")])
          [page-controls state :eligibility nil]
          [:button {:id "execution-open-undo" :type "button" :disabled (or (not (true? (get-in eligibility [:data :eligible]))) (events/busy? state) (events/unresolved? state))
                    :on-click #(rf/dispatch [:execution/open-undo])} "Cofnij ostatni import"]]])
@@ -210,7 +209,7 @@
       [:section {:class "execution-screen" :aria-busy (events/busy? state)}
        [link {:mode :history :offset 0} "Historia importów"]
        (if (:session-error state)
-         [:div [:p {:role "alert"} "Sesja wymaga odświeżenia. Zaloguj się ponownie, jeśli wygasła."]
+         [:div [:p {:role "alert"} (if (= :forbidden (:session-error state)) "Nie masz dostępu do tego widoku. Sprawdź stan sesji." display/session-ended)]
           [:button {:type "button" :on-click #(do (refresh-session) (rf/dispatch [:execution/open route (.now js/Date)]))} "Odśwież sesję"]]
          (case (get-in state [:route :mode]) :history [history-panel state] :confirm [confirmation-panel state csrf]
                :batch [outcome-panel state csrf] :reimport [reimport-panel state refresh-session csrf] nil))])

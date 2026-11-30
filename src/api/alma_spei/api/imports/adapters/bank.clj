@@ -59,8 +59,13 @@
                    :source-date date :source-amount money}
          :validation-state (if (seq codes) "invalid" "valid") :validation-codes codes}))))
 
-(defn collect-rows [entries epoch]
+(defn collect-rows [entries epoch csv?]
   (reduce (fn [result [number cells]]
+            (when (and csv? (<= number limits/rows) (> (count cells) 4))
+              (throw (ex-info "Invalid bank CSV column count"
+                              {:status 400 :code "invalid-structure" :failure-code "invalid-structure"
+                               :public-message "Wiersz CSV ma nieprawidłową liczbę kolumn."
+                               :columns {:row number :expected 4 :actual (count cells)}})))
             (if-let [row (normalize-row number cells epoch)]
               (update result :rows conj row)
               (update result :skipped-empty-rows inc)))
@@ -69,8 +74,8 @@
 (defn parse! [file extension separator]
   (try
     (let [result (case extension
-                   "csv" (csv/with-rows file separator #(collect-rows % false))
-                   "xlsx" (let [{:keys [rows epoch]} (xlsx/read-rows file)] (collect-rows rows epoch))
+                   "csv" (csv/with-rows file separator #(collect-rows % false true))
+                   "xlsx" (let [{:keys [rows epoch]} (xlsx/read-rows file)] (collect-rows rows epoch false))
                    (limits/reject! 415 "unsupported-format"))]
       (when (empty? (:rows result)) (limits/reject! "invalid-structure"))
       result)

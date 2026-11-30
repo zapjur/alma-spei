@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.views
-  (:require [alma-spei.common.contracts.imports :as contract]
+  (:require [alma-spei.ui.display :as display]
+            [alma-spei.common.contracts.imports :as contract]
             [alma-spei.ui.imports.effects]
             [alma-spei.ui.imports.events :as events]
             [clojure.string :as str]
@@ -13,13 +14,13 @@
    :too-large "Przekroczono limit pliku lub jego zawartości. Wybierz mniejszy plik."
    :empty-file "Wybrany plik jest pusty."
    :validation "Sprawdź wybrany plik i ustawienia przesyłania."
-   :invalid-file "Nie można odczytać pliku. Sprawdź układ czterech kolumn, daty i kwoty. Formuły nie są obsługiwane."
+   :invalid-file "Nie można odczytać pliku. Sprawdź układ kolumn, daty i kwoty."
    :duplicate "Ten plik został już przesłany, także jeśli wcześniej miał inną nazwę. Kolejny import nie został utworzony."
    :retry-conflict "Nie można ponowić tego importu. Jego stan mógł się zmienić albo wybrano inny plik. Sprawdź stan importu."
    :busy "Trwa przetwarzanie innego importu. Spróbuj przesłać plik później."
    :processing-failed "Analiza zakończyła się błędem. Możesz ponowić analizę tego samego pliku. Dane darczyńców i wpłat nie zostały zmienione."
    :uncertain "Nie udało się potwierdzić wyniku przesyłania. Plik mógł zostać zapisany. Nie przesyłamy go ponownie automatycznie."
-   :unauthenticated "Sesja wygasła. Odśwież sesję i zaloguj się ponownie."
+   :unauthenticated display/session-ended
    :forbidden "Nie można kontynuować. Odśwież sesję i sprawdź, czy hasło zostało zmienione."
    :not-found "Nie znaleziono importu."
    :invalid-response "Nie udało się odczytać raportu importu. Spróbuj odświeżyć raport."
@@ -29,7 +30,6 @@
              "cancelled" "Anulowany" "undone" "Cofnięty"})
 (defn focus-heading [element] (when element (.focus element)))
 (defn display-value [value] (if (str/blank? value) "—" value))
-(defn money [value] (some-> value (str/replace "." ",")))
 (defn file-description [file] (when file {:name (.-name file) :size (.-size file)}))
 
 (defn upload-form [state csrf]
@@ -107,24 +107,24 @@
    (when (and (:invalid-rows batch) (pos? (:invalid-rows batch)))
      [:p {:role "status"} "Wiersze z błędami pozostają w raporcie. Wymagają wyjaśnienia przed zatwierdzeniem importu."])])
 
-(defn report-table [{:keys [rows status]}]
+(defn report-table [{:keys [rows status batch policy]}]
   [:<>
    [:p {:id "import-scroll-help" :class "import-table-hint"} "Przewiń tabelę w bok, aby zobaczyć wszystkie kolumny."]
    [:div {:class "import-table-scroll" :tab-index 0 :role "region" :aria-label "Raport wierszy importu" :aria-describedby "import-scroll-help"}
     [:table {:class "import-table"}
      [:caption "Wszystkie wiersze z danymi, także niepoprawne"]
-     [:thead [:tr (for [label ["Arkusz / wiersz" "Data" "Nadawca i adres" "Opis" "Kwota" "Waluta" "Weryfikacja formatu"]]
+     [:thead [:tr (for [label [(if (display/csv? batch) "Wiersz" "Arkusz / wiersz") "Data" "Nadawca i adres" "Opis" "Kwota" "Waluta" "Weryfikacja formatu"]]
                     ^{:key label} [:th {:scope "col"} label])]]
      [:tbody
       (for [{:keys [worksheet-index row-number payload validation-state errors]} rows]
         ^{:key (str worksheet-index ":" row-number)}
         [:tr {:class (when (= "invalid" validation-state) "import-invalid")}
-         [:th {:scope "row"} (str worksheet-index " / " row-number)]
-         [:td (display-value (or (:date payload) (:source-date payload)))]
+         [:th {:scope "row"} (if (display/csv? batch) row-number (str worksheet-index " / " row-number))]
+         [:td (display-value (display/calendar-date (:date payload)))]
          [:td (display-value (:sender payload))]
          [:td (display-value (:description payload))]
-         [:td {:class "import-amount"} (display-value (if (:amount payload) (money (:amount payload)) (:source-amount payload)))]
-         [:td "Nieustalona"]
+         [:td {:class "import-amount"} (display-value (display/amount (:amount payload)))]
+         [:td (or (:currency policy) "Nieustalona")]
          [:td (if (= "valid" validation-state) "Poprawny format"
                   [:ul (if (seq errors)
                          (for [[index error] (map-indexed vector errors)]
@@ -145,7 +145,7 @@
 (defn import-steps [step]
   (let [current (if (number? step) step (if step 1 0))]
     [:ol {:class "import-steps" :aria-label "Etapy importu"}
-     (for [[index label] (map-indexed vector ["Plik" "Sprawdzenie danych" "Dopasowanie" "Podsumowanie" "Zatwierdzenie"])]
+     (for [[index label] (map-indexed vector ["Plik" "Sprawdzenie danych" "Weryfikacja" "Podsumowanie" "Zatwierdzenie"])]
        ^{:key label}
        [:li {:class (cond (= index current) "step-current" (< index current) "step-complete" :else "step-upcoming")
              :aria-current (when (= index current) "step")}
@@ -153,7 +153,7 @@
 
 (defn panel [refresh-session csrf & [reimport-batch]]
   (r/with-let [_ (rf/dispatch-sync [:imports/open reimport-batch])]
-    (let [{:keys [status error batch batch-id] :as state} @(rf/subscribe [:imports/state])
+    (let [{:keys [status error batch batch-id columns] :as state} @(rf/subscribe [:imports/state])
           session-error? (= :session-error status)
           report? (#{:ready :loading :page-error} status)]
       [:section {:class "import-screen" :aria-labelledby "import-heading" :aria-busy (boolean (events/active? state))}
@@ -163,7 +163,10 @@
         [:p "Od pliku z banku do sprawdzonych wpłat. Poprowadzimy Cię przez kolejne kroki."]]
        [import-steps report?]
        [:p {:class "import-development-note"} [:strong "Wersja testowa. "] "Używaj wyłącznie danych syntetycznych."]
-       (when error [:div {:role "alert"} [:p (get errors error "Nie udało się przeanalizować pliku.")]
+       (when error [:div {:role "alert"}
+                    [:p (if columns
+                          (str "Wiersz " (:row columns) " pliku CSV ma " (:actual columns) " kolumn. Oczekiwana liczba kolumn to " (:expected columns) ". Sprawdź separator.")
+                          (get errors error "Nie udało się przeanalizować pliku."))]
                     (when (= :duplicate error) [:a {:href "#imports/history/0"} "Otwórz historię importów"])])
        (cond
          session-error? [:button {:type "button" :on-click refresh-session} "Odśwież sesję"]

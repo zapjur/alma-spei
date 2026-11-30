@@ -56,6 +56,9 @@ material override or additional dependency requires a revised proposal.
 - CSV: strict UTF-8, optional initial BOM, double-quote escaping; caller explicitly
   chooses comma or semicolon separator. No delimiter or encoding guesses. A logical
   record number is the CSV locator (quoted multiline text can span physical lines).
+  For a bank CSV record wider than expected, the upload error includes an
+  optional `columns` object with `row`, `expected`, and `actual`. It contains
+  counts only.
 - Dates: CSV uses strict `yyyy-MM-dd` or `dd.MM.yyyy`; XLSX accepts the same text or
   numeric date cells with date formatting, using the workbook's 1900/1904 epoch.
   Reject fractional-day serials, invalid dates and fictitious 1900-02-29. Verify

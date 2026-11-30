@@ -100,6 +100,14 @@
     (is (= 2 (count-of "staged_rows")))
     (is (= [0 0 0 0] (canonical-counts)))))
 
+(deftest bank-csv-with-extra-columns-reports-the-row-and-width
+  (let [response (upload "synthetic.csv" (.getBytes "2026-01-02;Synthetic;;12.00;extra\n" "UTF-8")
+                         {"source" "bank" "separator" ";"} {})]
+    (is (= 400 (:status response)))
+    (is (= "invalid-structure" (get-in response [:body :code])))
+    (is (= {:row 1 :expected 4 :actual 5} (get-in response [:body :columns])))
+    (is (= 0 (count-of "staged_rows")))))
+
 (deftest authentication-csrf-and-busy-deny-before-reading
   (let [reads (atom 0)
         body (proxy [InputStream] [] (read [] (swap! reads inc) -1))

@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.review-views
-  (:require [alma-spei.ui.imports.review-events]
+  (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.imports.review-events]
             [alma-spei.ui.imports.decision-views :as decisions]
             [alma-spei.ui.imports.decision-events :as editing]
             [alma-spei.ui.imports.automatic-views :as automatic]
@@ -11,7 +12,7 @@
             [re-frame.core :as rf]
             [reagent.core :as r]))
 
-(def errors {:unauthenticated "Sesja wygasła. Zaloguj się ponownie."
+(def errors {:unauthenticated display/session-ended
              :forbidden "Nie można wyświetlić danych. Odśwież sesję."
              :not-found "Nie znaleziono importu, wiersza lub wybranego darczyńcy. Odśwież widok."
              :closed "Import nie oczekuje już na weryfikację. Odśwież widok."
@@ -43,21 +44,24 @@
     (for [batch (:batches queue)]
       ^{:key (:id batch)}
       [:li [:button {:type "button" :on-click #(rf/dispatch [:review/select-batch (:id batch)])} (:original-filename batch)]
-       [:p (str "Próba " (:attempt-number batch) " · " (.toLocaleString (js/Date. (:created-at batch)) "pl-PL"))]
+       [:p (str "Próba " (:attempt-number batch) " · " (display/timestamp (:created-at batch)))]
        [progress batch]])]
    [pager queue :review/page "Strony kolejki importów"]])
 
-(defn source-card [row]
+(defn source-card [batch row currency]
   [:section {:class "review-source" :aria-labelledby "review-source-heading"}
    [:h4 {:id "review-source-heading"} "Wiersz z pliku"]
    (if row
      [:<>
-      [:p (str "Arkusz " (:worksheet-index row) ", wiersz " (:row-number row))]
+      [:p (display/source-row batch row)]
       [:dl
        (for [[field label] [[:source-date "Data w pliku"] [:sender "Nadawca i adres (oryginalny tekst)"]
-                            [:description "Opis"] [:source-amount "Kwota w pliku"]]]
+                            [:description "Opis"]]]
          ^{:key field} [:div [:dt label] [:dd (uploads/display-value (get-in row [:payload field]))]])
-       [:div [:dt "Waluta"] [:dd "Nieustalona"]]]
+       [:div [:dt "Kwota"] [:dd (uploads/display-value (display/amount (get-in row [:payload :amount])))]]
+       (when-not (get-in row [:payload :amount])
+         [:div [:dt "Kwota w pliku"] [:dd (uploads/display-value (get-in row [:payload :source-amount]))]])
+       [:div [:dt "Waluta"] [:dd (or currency "Nieustalona")]]]
       (when (= "invalid" (:validation-state row))
         [:div {:role "status"} [:p "Wiersz zawiera błędy. Samo porównanie nie usuwa błędów ani nie zatwierdza danych."]
          [:ul (for [[index error] (map-indexed vector (:errors row))]
@@ -197,7 +201,7 @@
                  (str "Wiersz " (:row-number row) " · " (get-in row [:payload :sender]) (when (= "invalid" (:validation-state row)) " — błędy"))])]]
             [pager work :review/page "Strony przelewów"]]
            [:div {:class "guided-review"}
-            [source-card row]
+            [source-card batch row (get-in state [:automation :data :policy :currency])]
             [:div {:class "guided-review-editor"}
              (when (= "invalid" (:validation-state row))
                [:p {:role "alert" :class "notice notice-error"} "Ten przelew zawiera błędy. Popraw plik i prześlij poprawioną wersję jako nowy import. Zmiana darczyńcy nie naprawi błędów źródłowych."])
@@ -228,7 +232,7 @@
         [:p {:class "eyebrow"} "IMPORT PRZELEWÓW"]
         [:h2 {:id "review-heading" :tab-index -1 :ref uploads/focus-heading} (if (= :batch (:mode state)) (if (:resolving state) "Wyjaśnij niejednoznaczną pozycję" "Podsumowanie importu") "Importy do dokończenia")]
         [:p (if (= :batch (:mode state)) (if (:resolving state) "Zdecyduj tylko o tym wyjątku. Pozostałe przelewy są już przygotowane." "System przygotowuje dopasowania i nowe wpłaty. Twojej decyzji wymagają tylko niejednoznaczne pozycje.") "Wybierz plik z listy, aby wrócić do sprawdzania przelewów.")]]
-       (when (= :batch (:mode state)) [uploads/import-steps (if (get-in state [:automation :data :ready]) 3 2)])
+       (when (= :batch (:mode state)) [uploads/import-steps (if (:resolving state) 2 3)])
        (case (:mode state)
          :session-error [:<> [:p {:role "alert"} (get errors (:error state))]
                          [:button {:type "button" :on-click refresh-session} "Odśwież sesję"]]
