@@ -58,7 +58,7 @@
     (migratus/migrate cfg)
     (is (db/ready? runtime 1))
     (let [history (jdbc/execute! migrator ["SELECT * FROM schema_migrations"])]
-      (is (= 9 (count history)))
+      (is (= 10 (count history)))
       (migratus/migrate cfg)
       (is (= history (jdbc/execute! migrator ["SELECT * FROM schema_migrations"]))))
     (is (= 1 (:application_metadata/foundation_version
@@ -75,7 +75,7 @@
                    (jdbc/execute! tx ["INSERT INTO transaction_probe VALUES (?)" 2])
                    (throw (ex-info "Synthetic failure" {})))))
     (is (= [1] (map :transaction_probe/id (jdbc/execute! migrator ["SELECT id FROM transaction_probe"]))))
-    (dotimes [_ 9] (rollback-latest! cfg))
+    (dotimes [_ 10] (rollback-latest! cfg))
     (is (false? (db/ready? runtime 1)))
     (migratus/migrate cfg)
     (is (db/ready? runtime 1))))
@@ -85,6 +85,37 @@
         cfg (assoc (migrations/migration-config ds) :migration-dir "failed-migrations")]
     (is (thrown? Exception (migratus/migrate cfg)))
     (is (nil? (:probe (first (jdbc/execute! ds ["SELECT to_regclass('public.failed_probe') AS probe"])))))))
+
+(deftest mailing-export-history-upgrade-and-privileges
+  (let [{:keys [migrator runtime]} *database*
+        cfg (migrations/migration-config migrator)
+        migration 202612060003
+        actor (UUID/randomUUID) donor (UUID/randomUUID) donation (UUID/randomUUID)
+        first-id (UUID/randomUUID) second-id (UUID/randomUUID)]
+    (migratus/migrate cfg)
+    (migratus/down cfg migration)
+    (jdbc/execute! runtime ["INSERT INTO users (id,username,display_name) VALUES (?,'synthetic.mailing','Synthetic Staff')" actor])
+    (jdbc/execute! runtime ["INSERT INTO donors (id,entity_type,name,created_by,updated_by) VALUES (?,'individual','Synthetic Donor',?,?)" donor actor actor])
+    (jdbc/execute! runtime ["INSERT INTO donations (id,donor_id,amount,currency,received_on,created_by) VALUES (?,?,10,'PLN','2026-01-01',?)" donation donor actor])
+    (let [snapshot #(mapv (fn [table] (jdbc/execute! runtime [(str "SELECT * FROM " table)])) ["donors" "donations"])
+          before (snapshot)]
+      (migratus/migrate cfg)
+      (is (= before (snapshot)))
+      (jdbc/execute! runtime ["INSERT INTO mailing_exports (id,created_by,created_at,format,row_count,filter_schema_version,filter_snapshot) VALUES (?,?,'2026-01-01T00:00:00Z','csv',0,1,'{}')" first-id actor])
+      (jdbc/execute! runtime ["INSERT INTO mailing_exports (id,created_by,created_at,format,row_count,filter_schema_version,filter_snapshot) VALUES (?,?,'2026-02-01T00:00:00Z','xlsx',2,1,'{}')" second-id actor])
+      (is (= [second-id first-id] (mapv :mailing_exports/id (jdbc/execute! runtime ["SELECT id FROM mailing_exports ORDER BY created_at DESC,id DESC"]))))
+      (doseq [sql ["UPDATE mailing_exports SET row_count=0" "DELETE FROM mailing_exports" "TRUNCATE mailing_exports"]]
+        (is (thrown? java.sql.SQLException (jdbc/execute! runtime [sql]))))
+      (doseq [statement [["INSERT INTO mailing_exports (id,created_by,format,row_count,filter_schema_version,filter_snapshot) VALUES (?,?, 'pdf',1,1,'{}')" (UUID/randomUUID) actor]
+                         ["INSERT INTO mailing_exports (id,created_by,format,row_count,filter_schema_version,filter_snapshot) VALUES (?,?, 'csv',-1,1,'{}')" (UUID/randomUUID) actor]
+                         ["INSERT INTO mailing_exports (id,created_by,format,row_count,filter_schema_version,filter_snapshot) VALUES (?,?, 'csv',1,0,'{}')" (UUID/randomUUID) actor]
+                         ["INSERT INTO mailing_exports (id,created_by,format,row_count,filter_schema_version,filter_snapshot) VALUES (?,?, 'csv',1,1,'[]')" (UUID/randomUUID) actor]
+                         ["INSERT INTO mailing_exports (id,created_by,format,row_count,filter_schema_version,filter_snapshot) VALUES (?,?, 'csv',1,1,jsonb_build_object('sample',repeat('x',4096)))" (UUID/randomUUID) actor]
+                         ["INSERT INTO mailing_exports (id,created_by,format,row_count,filter_schema_version,filter_snapshot) VALUES (?,?, 'csv',1,1,'{}')" (UUID/randomUUID) (UUID/randomUUID)]]]
+        (is (thrown? java.sql.SQLException (jdbc/execute! runtime statement))))
+      (is (= before (snapshot)))
+      (is (thrown? Exception (migratus/down cfg migration)))
+      (is (= 2 (count (jdbc/execute! runtime ["SELECT * FROM mailing_exports"])))))))
 
 (defn free-port [] (with-open [socket (ServerSocket. 0)] (.getLocalPort socket)))
 (defn response [port path]
@@ -110,7 +141,7 @@
           (check-http port "/api/health/ready" 503)
           (migratus/migrate (migrations/migration-config (:migrator *database*)))
           (check-http port "/api/health/ready" 200)
-          (dotimes [_ 9] (rollback-latest! (migrations/migration-config (:migrator *database*))))
+          (dotimes [_ 10] (rollback-latest! (migrations/migration-config (:migrator *database*))))
           (finally (system/stop! running)))))))
 
 (defn staged-source! [runtime actor source hash-digit]
