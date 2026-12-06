@@ -59,7 +59,7 @@
     (migratus/migrate cfg)
     (is (db/ready? runtime 1))
     (let [history (jdbc/execute! migrator ["SELECT * FROM schema_migrations"])]
-      (is (= 10 (count history)))
+      (is (= 11 (count history)))
       (migratus/migrate cfg)
       (is (= history (jdbc/execute! migrator ["SELECT * FROM schema_migrations"]))))
     (is (= 1 (:application_metadata/foundation_version
@@ -76,7 +76,7 @@
                    (jdbc/execute! tx ["INSERT INTO transaction_probe VALUES (?)" 2])
                    (throw (ex-info "Synthetic failure" {})))))
     (is (= [1] (map :transaction_probe/id (jdbc/execute! migrator ["SELECT id FROM transaction_probe"]))))
-    (dotimes [_ 10] (rollback-latest! cfg))
+    (dotimes [_ 11] (rollback-latest! cfg))
     (is (false? (db/ready? runtime 1)))
     (migratus/migrate cfg)
     (is (db/ready? runtime 1))))
@@ -94,6 +94,7 @@
         actor (UUID/randomUUID) donor (UUID/randomUUID) member (UUID/randomUUID) payment (UUID/randomUUID)
         groups [(UUID/randomUUID) (UUID/randomUUID)]]
     (migratus/migrate cfg)
+    (migratus/down cfg 202612060002)
     (migratus/down cfg migration)
     (jdbc/execute! runtime ["INSERT INTO users (id,username,display_name) VALUES (?,'synthetic.groups','Synthetic Staff')" actor])
     (jdbc/execute! runtime ["INSERT INTO donors (id,entity_type,name,created_by,updated_by) VALUES (?,'individual','Synthetic Donor',?,?)" donor actor actor])
@@ -153,7 +154,7 @@
           (check-http port "/api/health/ready" 503)
           (migratus/migrate (migrations/migration-config (:migrator *database*)))
           (check-http port "/api/health/ready" 200)
-          (dotimes [_ 10] (rollback-latest! (migrations/migration-config (:migrator *database*))))
+          (dotimes [_ 11] (rollback-latest! (migrations/migration-config (:migrator *database*))))
           (finally (system/stop! running)))))))
 
 (defn staged-source! [runtime actor source hash-digit]

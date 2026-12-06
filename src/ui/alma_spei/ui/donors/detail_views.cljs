@@ -19,6 +19,8 @@
         (= "" value) "Pusty tekst"
         (= field "entity-type") (get labels/entity-types value value)
         (= field "is-active") (if value "Aktywny" "Archiwalny")
+        (= field "correspondence-group")
+        (str (:mailing-header value) " · " (str/join ", " (map #(str (:name %) (when (= (:id %) (:primary-donor-id value)) " (główny adresat)")) (:members value))))
         (boolean? value) (if value "Tak" "Nie")
         :else value))
 
