@@ -3,6 +3,7 @@
             [alma-spei.api.config :as config]
             [alma-spei.api.db.core :as db]
             [alma-spei.api.db.migrations :as migrations]
+            [alma-spei.api.imports.execution-repository :as execution-repository]
             [alma-spei.api.system :as system]
             [clojure.test :refer [deftest is use-fixtures]]
             [honey.sql :as sql]
@@ -58,7 +59,7 @@
     (migratus/migrate cfg)
     (is (db/ready? runtime 1))
     (let [history (jdbc/execute! migrator ["SELECT * FROM schema_migrations"])]
-      (is (= 9 (count history)))
+      (is (= 10 (count history)))
       (migratus/migrate cfg)
       (is (= history (jdbc/execute! migrator ["SELECT * FROM schema_migrations"]))))
     (is (= 1 (:application_metadata/foundation_version
@@ -75,7 +76,7 @@
                    (jdbc/execute! tx ["INSERT INTO transaction_probe VALUES (?)" 2])
                    (throw (ex-info "Synthetic failure" {})))))
     (is (= [1] (map :transaction_probe/id (jdbc/execute! migrator ["SELECT id FROM transaction_probe"]))))
-    (dotimes [_ 9] (rollback-latest! cfg))
+    (dotimes [_ 10] (rollback-latest! cfg))
     (is (false? (db/ready? runtime 1)))
     (migratus/migrate cfg)
     (is (db/ready? runtime 1))))
@@ -85,6 +86,48 @@
         cfg (assoc (migrations/migration-config ds) :migration-dir "failed-migrations")]
     (is (thrown? Exception (migratus/migrate cfg)))
     (is (nil? (:probe (first (jdbc/execute! ds ["SELECT to_regclass('public.failed_probe') AS probe"])))))))
+
+(deftest correspondence-groups-upgrade-and-constraints
+  (let [{:keys [migrator runtime]} *database*
+        cfg (migrations/migration-config migrator)
+        migration 202612060001
+        actor (UUID/randomUUID) donor (UUID/randomUUID) member (UUID/randomUUID) payment (UUID/randomUUID)
+        groups [(UUID/randomUUID) (UUID/randomUUID)]]
+    (migratus/migrate cfg)
+    (migratus/down cfg migration)
+    (jdbc/execute! runtime ["INSERT INTO users (id,username,display_name) VALUES (?,'synthetic.groups','Synthetic Staff')" actor])
+    (jdbc/execute! runtime ["INSERT INTO donors (id,entity_type,name,created_by,updated_by) VALUES (?,'individual','Synthetic Donor',?,?)" donor actor actor])
+    (jdbc/execute! runtime ["INSERT INTO donors (id,entity_type,name,created_by,updated_by) VALUES (?,'individual','Synthetic Member',?,?)" member actor actor])
+    (jdbc/execute! runtime ["INSERT INTO donations (id,donor_id,amount,currency,received_on,created_by) VALUES (?,?,10,'PLN','2026-01-01',?)" payment donor actor])
+    (let [snapshot #(mapv (fn [table] (jdbc/execute! runtime [(str "SELECT * FROM " table)])) ["donors" "donations"])
+          before (snapshot)]
+      (migratus/migrate cfg)
+      (is (= before (snapshot)))
+      (doseq [group groups]
+        (jdbc/execute! runtime ["INSERT INTO correspondence_groups (id,mailing_header,primary_donor_id,created_by,updated_by) VALUES (?,'Synthetic household',?,?,?)" group donor actor actor]))
+      (is (execution-repository/dependencies? runtime (UUID/randomUUID) donor []))
+      (is (not (execution-repository/dependencies? runtime (UUID/randomUUID) member [])))
+      (jdbc/execute! runtime ["INSERT INTO correspondence_group_members (group_id,donor_id,is_active) VALUES (?,?,false)" (first groups) member])
+      (is (execution-repository/dependencies? runtime (UUID/randomUUID) member []))
+      (is (not (execution-repository/payment-dependencies? runtime (UUID/randomUUID) payment)))
+      (let [gate (promise)
+            insert! (fn [group] (future @gate
+                                        (try (jdbc/execute! runtime ["INSERT INTO correspondence_group_members (group_id,donor_id) VALUES (?,?)" group donor])
+                                             :inserted
+                                             (catch java.sql.SQLException e (.getSQLState e)))))
+            attempts (mapv insert! groups)]
+        (deliver gate true)
+        (is (= #{:inserted "23505"} (set (mapv deref attempts)))))
+      (jdbc/execute! runtime ["UPDATE correspondence_group_members SET is_active=false WHERE donor_id=?" donor])
+      (let [other (:correspondence_groups/id (first (jdbc/execute! runtime ["SELECT id FROM correspondence_groups WHERE id NOT IN (SELECT group_id FROM correspondence_group_members WHERE donor_id=?) LIMIT 1" donor])))]
+        (jdbc/execute! runtime ["INSERT INTO correspondence_group_members (group_id,donor_id) VALUES (?,?)" other donor]))
+      (is (= before (snapshot)))
+      (doseq [statement ["DELETE FROM correspondence_group_members" "DELETE FROM correspondence_groups" "TRUNCATE correspondence_groups"]]
+        (is (thrown? java.sql.SQLException (jdbc/execute! runtime [statement]))))
+      (is (thrown? java.sql.SQLException
+                   (jdbc/execute! runtime ["UPDATE correspondence_groups SET mailing_header='   ' WHERE id=?" (first groups)])))
+      (is (thrown? Exception (migratus/down cfg migration)))
+      (is (= 2 (count (jdbc/execute! runtime ["SELECT * FROM correspondence_groups"])))))))
 
 (defn free-port [] (with-open [socket (ServerSocket. 0)] (.getLocalPort socket)))
 (defn response [port path]
@@ -110,7 +153,7 @@
           (check-http port "/api/health/ready" 503)
           (migratus/migrate (migrations/migration-config (:migrator *database*)))
           (check-http port "/api/health/ready" 200)
-          (dotimes [_ 9] (rollback-latest! (migrations/migration-config (:migrator *database*))))
+          (dotimes [_ 10] (rollback-latest! (migrations/migration-config (:migrator *database*))))
           (finally (system/stop! running)))))))
 
 (defn staged-source! [runtime actor source hash-digit]
