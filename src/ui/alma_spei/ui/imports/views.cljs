@@ -189,6 +189,11 @@
    [:button {:type "button" :disabled (not (and (= status :ready) (< (+ offset limit) total)))
              :on-click #(rf/dispatch [:imports/page :next])} "Następne wiersze"]])
 
+(defn report-section [{:keys [batch source] :as state}]
+  (if (contains? #{"master" "tax"} (or (:source-type batch) source))
+    [:section {:aria-label "Raport wierszy importu"} [report-table state] [pagination state]]
+    [:details {:class "review-secondary"} [:summary "Szczegóły odczytu pliku"] [report-table state] [pagination state]]))
+
 (defn import-steps [step & [source]]
   (let [labels (if (contains? #{"master" "tax"} source) ["Plik" "Sprawdzenie danych"]
                    ["Plik" "Sprawdzenie danych" "Weryfikacja" "Podsumowanie" "Zatwierdzenie"])
@@ -227,7 +232,7 @@
                       [:p "Przejrzyj wiersze i wskaż, do kogo należy każdy przelew. Błędy w danych pozostają widoczne w raporcie."]]
                      [:a {:href (str "#review/" (:id batch) "/0") :class "button-primary"} "Przejdź do weryfikacji"]])
                   (when (= :loading status) [:p {:role "status"} "Pobieranie raportu…"])
-                  [:details {:class "review-secondary"} [:summary "Szczegóły odczytu pliku"] [report-table state] [pagination state]]
+                  [report-section state]
                   [:button {:type "button" :disabled (= :loading status) :on-click #(rf/dispatch [:imports/reload])} "Odśwież raport"]]
          (= :uncertain status) [:div [:p "Możesz sprawdzić znany import albo odszukać nową próbę w historii. Nie przesyłamy pliku ponownie automatycznie."]
                                 [:a {:href "#imports/history/0"} "Otwórz historię importów"]]
