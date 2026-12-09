@@ -3,9 +3,11 @@
             [alma-spei.api.auth.service :as auth]
             [alma-spei.api.catalog :as catalog]
             [alma-spei.common.contracts.donors :as contract]
+            [alma-spei.common.contracts.correspondence :as group-contract]
             [alma-spei.common.validation :as validation]
             [alma-spei.api.db.migrations :as migrations]
             [alma-spei.api.donors.repository :as repository]
+            [alma-spei.api.donors.correspondence :as correspondence]
             [alma-spei.api.donors.service :as service]
             [alma-spei.api.http.auth :as auth-http]
             [alma-spei.api.http.routes :as routes]
@@ -60,6 +62,188 @@
     (get-in response [:body :donor])))
 
 (defn donor-path [donor] (str "/api/donors/" (:id donor)))
+
+(defn group-action [action id input]
+  (let [{:keys [ds token csrf]} *context*]
+    (correspondence/execute! ds token csrf action id input)))
+
+(deftest correspondence-http-lifecycle-and-errors
+  (let [a (create! profile) b (create! profile) c (create! profile)
+        group-path "/api/correspondence-groups"
+        input {:mailing-header "Synthetic household" :primary-donor-id (:id a) :member-ids [(:id a) (:id b)]}
+        empty-response (call :get (str (donor-path a) "/correspondence-group"))
+        created (call :post group-path input)
+        id (get-in created [:body :group :id])
+        path (str group-path "/" id)]
+    (is (= {:group nil :members []} (:body empty-response)))
+    (is (= 201 (:status created)))
+    (is (validation/valid? group-contract/group-response (:body created)))
+    (is (= "no-store" (get-in created [:headers "Cache-Control"])))
+    (let [found (call :get (str (donor-path b) "/correspondence-group"))]
+      (is (= 200 (:status found)))
+      (is (validation/valid? group-contract/donor-group-response (:body found)))
+      (is (= #{(:id a) (:id b)} (set (map :id (get-in found [:body :members]))))))
+    (is (= "stale-group" (get-in (call :put path (assoc input :version 8)) [:body :code])))
+    (is (= 200 (:status (call :post (str (donor-path c) "/archive") {:version 1}))))
+    (let [rejected (call :put path (assoc input :version 1 :member-ids [(:id a) (:id c)]))]
+      (is (= 409 (:status rejected)))
+      (is (= "inactive-donor" (get-in rejected [:body :code])))
+      (is (not (str/blank? (get-in rejected [:body :message])))))
+    (is (= 200 (:status (call :put path (assoc input :version 1 :mailing-header "Synthetic changed")))))
+    (is (= 200 (:status (call :post (str path "/dissolve") {:version 2}))))
+    (is (nil? (get-in (call :get (str (donor-path a) "/correspondence-group")) [:body :group])))))
+
+(deftest household-suggestions-are-bounded-and-never-create-memberships
+  (let [source (create! (assoc profile :street "ulica Słoneczna 1" :postal-code "00-001"))
+        b (create! (assoc profile :street "ul. słoneczna 1" :postal-code "00-001"))
+        c (create! (assoc profile :street "UL SŁONECZNA 1" :postal-code "00-001"))
+        other (create! (assoc profile :street "ul. Słoneczna 2" :postal-code "00-001"))
+        missing (create! (assoc profile :postal-code "00-001"))
+        path (str (donor-path source) "/household-suggestions")
+        first-page (call :get (str path "?limit=1"))
+        cursor (get-in first-page [:body :next-cursor])
+        second-page (call :get (str path "?limit=1&cursor=" cursor))
+        result (concat (get-in first-page [:body :donors]) (get-in second-page [:body :donors]))]
+    (is (= 200 (:status first-page)))
+    (is (= "no-store" (get-in first-page [:headers "Cache-Control"])))
+    (is (validation/valid? group-contract/suggestions-response (:body first-page)))
+    (is (= #{(:id b) (:id c)} (set (map :id result))))
+    (is (not (contains? (set (map :id result)) (:id other))))
+    (is (= [] (get-in (call :get (str (donor-path missing) "/household-suggestions")) [:body :donors])))
+    (is (= 400 (:status (call :get (str path "?limit=101")))))
+    (is (= 200 (:status (call :post (str (donor-path b) "/archive") {:version 1}))))
+    (is (= #{(:id c)} (set (map :id (get-in (call :get path) [:body :donors])))))
+    (is (= 200 (:status (call :post (str (donor-path source) "/archive") {:version 1}))))
+    (is (= 409 (:status (call :get path))))
+    (is (= 0 (:total (repository/one (:ds *context*) ["SELECT count(*) AS total FROM correspondence_group_members"]))))))
+
+(deftest correspondence-routes-require-session-and-bound-csrf
+  (let [a (create! profile) b (create! profile)
+        input {:mailing-header "Synthetic household" :primary-donor-id (:id a) :member-ids [(:id a) (:id b)]}
+        created (call :post "/api/correspondence-groups" input)
+        id (get-in created [:body :group :id])
+        {:keys [ds actor csrf token settings]} *context*
+        headers {"accept" "application/json" "content-type" "application/json" "origin" (:origin settings)
+                 "x-csrf-token" csrf "cookie" (str "alma-session=" token "; alma-csrf=" csrf)}
+        other (auth-http/signed-csrf (:csrf-secret settings))
+        routes [[:get (str (donor-path a) "/correspondence-group") nil]
+                [:get (str (donor-path a) "/household-suggestions") nil]
+                [:post "/api/correspondence-groups" input]
+                [:put (str "/api/correspondence-groups/" id) (assoc input :version 1)]
+                [:post (str "/api/correspondence-groups/" id "/dissolve") {:version 1}]]]
+    (doseq [[method path body] routes]
+      (is (= 401 (:status (call method path body {:headers (assoc headers "cookie" (str "alma-csrf=" csrf))}))))
+      (is (= 403 (:status (call method path body {:headers (dissoc headers "x-csrf-token")}))))
+      (is (= 403 (:status (call method path body {:headers (assoc headers "x-csrf-token" other "cookie" (str "alma-session=" token "; alma-csrf=" other))}))))
+      (when (not= method :get)
+        (is (= 403 (:status (call method path body {:headers (assoc headers "origin" "http://invalid.example")}))))))
+    (is (= 401 (:status (call :post "/api/correspondence-groups" nil
+                              {:headers (assoc headers "cookie" (str "alma-csrf=" csrf))
+                               :body (java.io.ByteArrayInputStream. (.getBytes "{" "UTF-8"))}))))
+    (repository/query ds ["UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE user_id=?" actor])
+    (doseq [[method path body] routes]
+      (is (= 401 (:status (call method path body)))))
+    (repository/query ds ["UPDATE sessions SET expires_at=now()+interval '1 hour' WHERE user_id=?" actor])
+    (repository/query ds ["UPDATE users SET active=false WHERE id=?" actor])
+    (doseq [[method path body] routes]
+      (is (= 401 (:status (call method path body)))))
+    (repository/query ds ["UPDATE users SET active=true WHERE id=?" actor])
+    (repository/query ds ["INSERT INTO local_credentials(user_id,password_hash,password_change_required) VALUES (?,'synthetic-unused-hash',true)" actor])
+    (doseq [[method path body] routes]
+      (is (= "password-change-required" (get-in (call method path body) [:body :code]))))))
+
+(deftest household-suggestions-continue-after-scan-limit
+  (let [source (create! (assoc profile :street "ul. Słoneczna 1" :postal-code "00-001"))
+        {:keys [ds actor]} *context*
+        path (str (donor-path source) "/household-suggestions")]
+    (repository/query ds ["INSERT INTO donors(id,entity_type,name,street,postal_code,city,created_by,updated_by) SELECT ('10000000-0000-0000-0000-' || lpad(n::text,12,'0'))::uuid,'individual','Synthetic Candidate',CASE WHEN n=1001 THEN 'ul. Słoneczna 1' ELSE 'Synthetic Elsewhere' END,'00-001','Synthetic City',?,? FROM generate_series(1,1001) AS n" actor actor])
+    (let [first-page (call :get path)
+          cursor (get-in first-page [:body :next-cursor])
+          next-page (call :get (str path "?cursor=" cursor))]
+      (is (= [] (get-in first-page [:body :donors])))
+      (is (string? cursor))
+      (is (= ["10000000-0000-0000-0000-000000001001"] (mapv :id (get-in next-page [:body :donors]))))
+      (is (nil? (get-in next-page [:body :next-cursor]))))))
+
+(deftest correspondence-create-update-audit-and-archive
+  (let [a (create! profile) b (create! profile) c (create! profile)
+        input {:mailing-header "Synthetic household" :primary-donor-id (:id a)
+               :member-ids (mapv :id [a b c])}
+        _ (repository/query (:ds *context*) ["INSERT INTO donations (id,donor_id,amount,currency,received_on,created_by) VALUES (?,?,10,'PLN','2026-01-01',?)"
+                                             (UUID/randomUUID) (UUID/fromString (:id a)) (:actor *context*)])
+        payments (repository/query (:ds *context*) ["SELECT * FROM donations"])
+        before (catalog/version (:ds *context*))
+        group (group-action :create nil input)
+        id (str (:id group))]
+    (is (> (catalog/version (:ds *context*)) before))
+    (is (validation/valid? group-contract/group group))
+    (is (= 3 (count (:member-ids group))))
+    (let [history (get-in (call :get (str (donor-path a) "/history")) [:body])]
+      (is (validation/valid? contract/history-response history))
+      (is (some #(= "correspondence" (:action %)) (:events history))))
+    (is (thrown? clojure.lang.ExceptionInfo (group-action :update id (assoc input :version 9))))
+    (let [updated (group-action :update id (assoc input :version 1 :mailing-header "Synthetic changed"))]
+      (is (= 2 (:version updated)))
+      (is (= 200 (:status (call :post (str (donor-path b) "/archive") {:version 1}))))
+      (is (= 2 (count (:members (correspondence/snapshot (:ds *context*) (correspondence/group (:ds *context*) (UUID/fromString (:id group))))))))
+      (is (= 200 (:status (call :post (str (donor-path a) "/archive") {:version 1}))))
+      (is (= payments (repository/query (:ds *context*) ["SELECT * FROM donations"])))
+      (is (nil? (correspondence/group (:ds *context*) (UUID/fromString (:id group))))))))
+
+(deftest correspondence-merge-conflicts-and-transfer
+  (let [a (create! profile) b (create! profile) c (create! profile) d (create! profile)
+        first-group (group-action :create nil {:mailing-header "Synthetic one" :primary-donor-id (:id a) :member-ids [(:id a) (:id b)]})
+        second-group (group-action :create nil {:mailing-header "Synthetic two" :primary-donor-id (:id c) :member-ids [(:id c) (:id d)]})
+        conflict (call :post (str (donor-path a) "/merge") {:target-id (:id c) :source-version 1 :target-version 1 :field-choices {}})]
+    (is (= 409 (:status conflict)))
+    (is (= 2 (count (:member-ids first-group))))
+    (group-action :dissolve (str (:id second-group)) {:version 1})
+    (is (= 200 (:status (call :post (str (donor-path a) "/merge") {:target-id (:id c) :source-version 1 :target-version 1 :field-choices {}}))))
+    (let [group (correspondence/group (:ds *context*) (UUID/fromString (:id first-group)))
+          snapshot (correspondence/snapshot (:ds *context*) group)]
+      (is (= (:id c) (:primary-donor-id snapshot)))
+      (is (= #{(:id b) (:id c)} (set (map :id (:members snapshot))))))))
+
+(deftest correspondence-concurrent-updates-and-access-control
+  (let [a (create! profile) b (create! profile) c (create! profile)
+        input {:mailing-header "Synthetic household" :primary-donor-id (:id a) :member-ids [(:id a) (:id b)]}
+        {:keys [ds token csrf]} *context*
+        group (group-action :create nil input) id (str (:id group))
+        gate (promise)
+        change! (fn [header] (future @gate
+                                     (try (group-action :update id (assoc input :version 1 :mailing-header header))
+                                          :saved
+                                          (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
+        changes [(change! "Synthetic first") (change! "Synthetic second")]]
+    (deliver gate true)
+    (is (= #{:saved "stale-group"} (set (mapv deref changes))))
+    (is (thrown? clojure.lang.ExceptionInfo (correspondence/execute! ds token "wrong" :create nil input)))
+    (is (thrown? clojure.lang.ExceptionInfo (correspondence/execute! ds "invalid" csrf :create nil input)))
+    (is (= 200 (:status (call :post (str (donor-path c) "/archive") {:version 1}))))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (group-action :create nil {:mailing-header "Synthetic rejected" :primary-donor-id (:id a)
+                                            :member-ids [(:id a) (:id c)]})))
+    (is (= 1 (:total (repository/one ds ["SELECT count(*) AS total FROM correspondence_groups"]))))))
+
+(deftest correspondence-merge-within-one-group-dissolves-singleton
+  (let [a (create! profile) b (create! profile)
+        group (group-action :create nil {:mailing-header "Synthetic household" :primary-donor-id (:id a)
+                                         :member-ids [(:id a) (:id b)]})]
+    (is (= 200 (:status (call :post (str (donor-path a) "/merge")
+                              {:target-id (:id b) :source-version 1 :target-version 1 :field-choices {}}))))
+    (is (nil? (correspondence/group (:ds *context*) (UUID/fromString (:id group)))))
+    (is (nil? (correspondence/member-group (:ds *context*) (UUID/fromString (:id b)))))))
+
+(deftest correspondence-audit-failure-rolls-back-group-and-revision
+  (let [a (create! profile) b (create! profile)
+        input {:mailing-header "Synthetic household" :primary-donor-id (:id a) :member-ids [(:id a) (:id b)]}
+        group (group-action :create nil input) ds (:ds *context*) revision (catalog/version ds)]
+    (is (thrown? Exception
+                 (with-redefs [audit/record! (fn [& _] (throw (ex-info "Synthetic failure" {})))]
+                   (group-action :update (str (:id group)) (assoc input :version 1 :mailing-header "Synthetic changed")))))
+    (is (= revision (catalog/version ds)))
+    (is (= "Synthetic household" (:mailing-header (correspondence/group ds (UUID/fromString (:id group))))))
+    (is (= 2 (count (:members (correspondence/snapshot ds (correspondence/group ds (UUID/fromString (:id group))))))))))
 
 (deftest staff-crud-and-field-history
   (let [donor (create! (assoc profile :street "Synthetic Street" :postal-code "00-001"))

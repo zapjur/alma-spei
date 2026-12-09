@@ -70,6 +70,18 @@
       (is (= 0 (get-in (events/change-page done [:imports/page :previous]) [:imports/page :offset]))))
     (is (= "9999999999999999.9999" (get-in row [:payload :amount])))))
 
+(deftest source-reports-are-visible-without-expanding-bank-details
+  (doseq [source ["master" "tax"]]
+    (let [state {:batch (assoc batch :source-type source) :source "bank"}
+          section (views/report-section state)]
+      (is (= :section (first section)))
+      (is (= [views/report-table state] (nth section 2)))
+      (is (= [views/pagination state] (nth section 3)))))
+  (let [section (views/report-section {:batch batch})]
+    (is (= :details (first section)))
+    (is (not (:open (second section))))
+    (is (= [:summary "Szczegóły odczytu pliku"] (nth section 2)))))
+
 (deftest polish-display-keeps-exact-decimal-rounding-and-hides-technical-details
   (doseq [[raw expected] [["10.0000" "10,00"] ["30" "30,00"] ["1.235" "1,24"]
                           ["-1.235" "-1,24"] ["-0.004" "0,00"] ["9999999999999999.9999" "10000000000000000,00"]]]

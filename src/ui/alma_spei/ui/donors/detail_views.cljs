@@ -1,5 +1,6 @@
 (ns alma-spei.ui.donors.detail-views
   (:require [alma-spei.ui.donors.detail-effects]
+            [alma-spei.ui.donors.correspondence-views :as correspondence]
             [alma-spei.ui.donors.detail-events :as events]
             [alma-spei.ui.donors.labels :as labels]
             [alma-spei.ui.donors.location :as location]
@@ -19,6 +20,8 @@
         (= "" value) "Pusty tekst"
         (= field "entity-type") (get labels/entity-types value value)
         (= field "is-active") (if value "Aktywny" "Archiwalny")
+        (= field "correspondence-group")
+        (str (:mailing-header value) " · " (str/join ", " (map #(str (:name %) (when (= (:id %) (:primary-donor-id value)) " (główny adresat)")) (:members value))))
         (boolean? value) (if value "Tak" "Nie")
         :else value))
 
@@ -252,5 +255,6 @@
            [:button {:type "button" :disabled saving? :on-click #(rf/dispatch [:donors/management-open :archive])} "Archiwizuj profil"]
            [:button {:type "button" :disabled saving? :on-click #(rf/dispatch [:donors/management-open :merge])} "Połącz z innym profilem"]])
         (when (:management state) [management-dialog state csrf])
+        ^{:key (:id profile)} [correspondence/panel state csrf]
         [payment-history state refresh-session]
         [change-history state refresh-session]])]))

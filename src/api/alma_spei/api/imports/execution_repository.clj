@@ -30,7 +30,7 @@
 (defn reverse! [tx batch undo actor donation]
   (query tx ["INSERT INTO donation_reversals(donation_id,import_batch_id,undo_id,actor_id,reason) VALUES (?,?,?,?,'import-undo')" donation batch undo actor]))
 (defn unknown-dependencies? [tx]
-  (:present (one tx ["SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE contype='f' AND confrelid IN ('donors'::regclass,'donations'::regclass) AND conrelid NOT IN ('donations'::regclass,'donor_audit_events'::regclass,'import_review_decisions'::regclass,'import_commit_items'::regclass,'donation_reversals'::regclass) AND conrelid NOT IN ('tax_identification_evidence'::regclass,'donor_merges'::regclass,'donor_merge_payments'::regclass)) AS present"])))
+  (:present (one tx ["SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE contype='f' AND confrelid IN ('donors'::regclass,'donations'::regclass) AND conrelid NOT IN ('donations'::regclass,'donor_audit_events'::regclass,'import_review_decisions'::regclass,'import_commit_items'::regclass,'donation_reversals'::regclass) AND conrelid NOT IN ('tax_identification_evidence'::regclass,'donor_merges'::regclass,'donor_merge_payments'::regclass,'correspondence_groups'::regclass,'correspondence_group_members'::regclass)) AS present"])))
 (defn payment-dependencies? [tx batch payment]
   (or (unknown-dependencies? tx)
       (:present (one tx ["SELECT EXISTS(SELECT 1 FROM donor_merge_payments WHERE donation_id=?) AS present" payment]))
@@ -38,6 +38,7 @@
       (:present (one tx ["SELECT EXISTS(SELECT 1 FROM import_review_decisions d JOIN import_batches b ON b.id=d.batch_id WHERE d.batch_id<>? AND b.state IN ('review','approved') AND d.donation_id=?) AS present" batch payment]))))
 (defn dependencies? [tx batch donor payments]
   (or (unknown-dependencies? tx)
+      (:present (one tx ["SELECT EXISTS(SELECT 1 FROM correspondence_groups WHERE primary_donor_id=? UNION ALL SELECT 1 FROM correspondence_group_members WHERE donor_id=?) AS present" donor donor]))
       (:present (one tx ["SELECT EXISTS(SELECT 1 FROM donor_merges WHERE source_donor_id=? OR target_donor_id=?) AS present" donor donor]))
       (:present (one tx ["SELECT EXISTS(SELECT 1 FROM tax_identification_evidence WHERE donor_id=?) AS present" donor]))
       (:present (one tx ["SELECT EXISTS(SELECT 1 FROM active_donations WHERE donor_id=? AND import_batch_id IS DISTINCT FROM ?) AS present" donor batch]))
