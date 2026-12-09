@@ -30,6 +30,17 @@ described below. The unresolved source semantics remain OPEN.
 
 Table names, cardinalities, keys, required fields and constraints are proposals. A group does not own or combine contributions. A spouse appearing in tax data is not automatically an established donor, group member or co-owner of an amount. Keep unresolved relationships in staging until reviewed.
 
+The correspondence-group foundation migration adds groups with a mailing header,
+primary donor, version and actor/timestamp metadata, and explicit donor memberships.
+A partial unique index permits at most one active membership per donor. Memberships
+do not alter donors or donations, and the runtime role cannot delete them. The
+migration refuses downgrade while group data exists. The later transactional
+service must serialize membership changes with catalog and undo operations and
+enforce active primary membership, at least two active donors, audit, and the
+separately approved archive and merge policies; this schema alone does not implement
+those workflows. Import undo blocks when an imported donor is referenced by a group
+or membership, including inactive memberships.
+
 Reports need an approved authoritative representation for each period/source so master aggregates, tax transfers and bank receipts are not summed twice. Separate observed source values from reportable facts and keep a path from each included fact to its evidence. Do not interpret missing tax evidence as a verified negative.
 
 Keep raw uploads and row payloads only as necessary under approved retention and access controls. Provenance can retain hashes, locators, rule versions and decisions after raw data expiry, subject to policy. Audit before/after values contain personal data and require separate access and retention controls; they do not belong in operational logs.
