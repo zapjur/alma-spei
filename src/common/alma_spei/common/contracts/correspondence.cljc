@@ -44,4 +44,17 @@
                      :version "Odśwież dane grupy."
                      :limit "Liczba wyników musi wynosić od 1 do 100."
                      :cursor "Nieprawidłowa pozycja na liście podpowiedzi."})
-(defn errors [schema input] (validation/errors schema input field-messages))
+(defn errors [schema input]
+  (let [errors (validation/errors schema input field-messages)
+        primary (:primary-donor-id input)
+        selected (:member-ids input)
+        missing-primary? (and (or (identical? schema group-input) (identical? schema update-input))
+                              (validation/valid? donors/identifier primary)
+                              (validation/valid? members selected)
+                              (not (contains? (set (map str/lower-case selected)) (str/lower-case primary))))]
+    (if missing-primary?
+      (mapv (fn [error]
+              (if (and (= [] (:field error)) (= :invalid (:code error)))
+                {:field [:primary-donor-id] :code :invalid :message (:primary-donor-id field-messages)}
+                error)) errors)
+      errors)))

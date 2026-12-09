@@ -75,6 +75,8 @@
     (let [state {:batch (assoc batch :source-type source) :source "bank"}
           section (views/report-section state)]
       (is (= :section (first section)))
+      (is (nil? (:aria-label (second section))))
+      (is (.includes (pr-str (views/report-table state)) ":aria-label \"Raport wierszy importu\""))
       (is (= [views/report-table state] (nth section 2)))
       (is (= [views/pagination state] (nth section 3)))))
   (let [section (views/report-section {:batch batch})]

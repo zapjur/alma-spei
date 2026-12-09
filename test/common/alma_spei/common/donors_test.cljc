@@ -19,6 +19,17 @@
                      (assoc input :mailing-header " ") (assoc input :extra true)]]
       (is (not (validation/valid? correspondence/group-input invalid))))))
 
+(deftest correspondence-primary-error-identifies-the-field
+  (let [a "00000000-0000-0000-0000-000000000001"
+        b "00000000-0000-0000-0000-000000000002"
+        c "00000000-0000-0000-0000-000000000003"
+        input {:mailing-header "Synthetic" :primary-donor-id c :member-ids [a b]}
+        expected [{:field [:primary-donor-id] :code :invalid :message "Wybierz głównego adresata z członków grupy."}]]
+    (is (= expected (correspondence/errors correspondence/group-input input)))
+    (is (= expected (correspondence/errors correspondence/update-input (assoc input :version 1))))
+    (is (= #{:unknown-field :invalid} (set (map :code (correspondence/errors correspondence/group-input (assoc input :extra "x"))))))
+    (is (= [:mailing-header] (:field (first (correspondence/errors correspondence/group-input (assoc input :mailing-header ""))))))))
+
 (deftest manual-profile-and-entity-types
   (doseq [entity-type domain/entity-types]
     (is (validation/valid? donors/create-donor (assoc profile :entity-type entity-type))))

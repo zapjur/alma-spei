@@ -84,6 +84,10 @@
       (is (validation/valid? group-contract/donor-group-response (:body found)))
       (is (= #{(:id a) (:id b)} (set (map :id (get-in found [:body :members]))))))
     (is (= "stale-group" (get-in (call :put path (assoc input :version 8)) [:body :code])))
+    (let [response (call :put path (assoc input :version 1 :primary-donor-id (:id c)))]
+      (is (= 400 (:status response)))
+      (is (= ["primary-donor-id"] (get-in response [:body :errors 0 :field])))
+      (is (= "Wybierz głównego adresata z członków grupy." (get-in response [:body :errors 0 :message]))))
     (is (= 200 (:status (call :post (str (donor-path c) "/archive") {:version 1}))))
     (let [rejected (call :put path (assoc input :version 1 :member-ids [(:id a) (:id c)]))]
       (is (= 409 (:status rejected)))
