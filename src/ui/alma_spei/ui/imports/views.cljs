@@ -191,7 +191,7 @@
 
 (defn report-section [{:keys [batch source] :as state}]
   (if (contains? #{"master" "tax"} (or (:source-type batch) source))
-    [:section {:aria-label "Raport wierszy importu"} [report-table state] [pagination state]]
+    [:section {} [report-table state] [pagination state]]
     [:details {:class "review-secondary"} [:summary "Szczegóły odczytu pliku"] [report-table state] [pagination state]]))
 
 (defn import-steps [step & [source]]
