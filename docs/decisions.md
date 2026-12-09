@@ -35,7 +35,15 @@ Updated 2026-10-25 from stakeholder instructions. CONFIRMED denotes explicit req
 - Are 2021–2025 values indicators, amounts or mixed? What do 2026 monthly cells and summary represent? Do they overlap bank or tax data?
 - Taxpayer/spouse identity and amount attribution, tax/receipt year, purpose semantics and financial overlap; what constitutes confirmed tax identification?
 - Approved matching evidence, address normalization, payment identity, genuine repeated identical payments, corrections/refunds and currency/date basis for summaries.
-- Mailing recipient conventions, spouse/group consent or instructions, shared address exceptions, archive behavior and export templates.
+- Mailing recipient conventions, spouse/group consent or instructions, shared address exceptions and export templates.
+
+**Confirmed for correspondence groups:** Archiving a member removes that membership;
+the group is dissolved if fewer than two members remain or its primary recipient is
+archived. Merging profiles retains one membership within the same group, transfers
+source membership to an ungrouped target, and rejects merges across different groups
+until staff resolve the memberships. Primary status transfers to the merge target.
+Groups with fewer than two members after a merge dissolve. These rules were approved
+for task 99; other archive and mailing policies remain open.
 - Deliberate reprocessing and undo/reimport policy; latest-eligible-import behavior after an undo; source/staging retention and audit visibility.
 - Local account provisioner/reset authority, deactivation process and future identity infrastructure.
 - Lawful basis, privacy notices, access/export/deletion handling, retention and legal holds; hospice privacy owner approval before real data.

@@ -85,14 +85,18 @@
   [:map {:closed true} [:donor donor] [:donations [:vector donation]]
    [:donations-total [:int {:min 0 :max 9007199254740991}]]])
 
-(def audit-value [:maybe [:or :string :boolean]])
+(def group-audit-value
+  [:map {:closed true}
+   [:id identifier] [:mailing-header :string] [:primary-donor-id identifier]
+   [:members [:vector [:map {:closed true} [:id identifier] [:name :string]]]]])
+(def audit-value [:maybe [:or :string :boolean group-audit-value]])
 (def audit-change
   [:map {:closed true}
-   [:field [:enum "entity-type" "name" "first-name" "street" "postal-code" "city" "province" "is-active"]]
+   [:field [:enum "entity-type" "name" "first-name" "street" "postal-code" "city" "province" "is-active" "correspondence-group"]]
    [:before audit-value] [:after audit-value]])
 (def audit-event
   [:map {:closed true} [:id identifier] [:actor-id identifier] [:actor-name [:string {:min 1}]]
-   [:occurred-at :string] [:action [:enum "create" "update" "archive" "merge"]]
+   [:occurred-at :string] [:action [:enum "create" "update" "archive" "merge" "correspondence"]]
    [:changes [:vector audit-change]]])
 (def history-response
   [:map {:closed true} [:events [:vector audit-event]]

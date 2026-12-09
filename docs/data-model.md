@@ -35,11 +35,14 @@ primary donor, version and actor/timestamp metadata, and explicit donor membersh
 A partial unique index permits at most one active membership per donor. Memberships
 do not alter donors or donations, and the runtime role cannot delete them. The
 migration refuses downgrade while group data exists. The later transactional
-service must serialize membership changes with catalog and undo operations and
-enforce active primary membership, at least two active donors, audit, and the
-separately approved archive and merge policies; this schema alone does not implement
-those workflows. Import undo blocks when an imported donor is referenced by a group
-or membership, including inactive memberships.
+service serializes membership changes with catalog and undo operations and enforces
+active primary membership, two to 100 distinct active donors, version checks, and audit.
+Archiving a primary recipient or leaving fewer than two members dissolves a group;
+merging across different groups requires staff to resolve memberships first. Group
+audit snapshots retain member identities and names for affected donor histories.
+Import undo blocks when an imported donor is referenced by a group or membership,
+including inactive memberships. HTTP endpoints and the group interface are separate
+work; this foundation does not itself provide them.
 
 Reports need an approved authoritative representation for each period/source so master aggregates, tax transfers and bank receipts are not summed twice. Separate observed source values from reportable facts and keep a path from each included fact to its evidence. Do not interpret missing tax evidence as a verified negative.
 
