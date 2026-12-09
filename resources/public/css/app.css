@@ -166,6 +166,12 @@ button:disabled { cursor: default; opacity: .6; }
 .execution-dialog { max-width: min(38rem, calc(100vw - 3rem)); max-height: calc(100vh - 3rem); overflow: auto; padding: 1.25rem; border: 2px solid #657e43; border-radius: .5rem; }
 .execution-dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .execution-dialog p, .execution-dialog dd { overflow-wrap: anywhere; }
+.correspondence-section { margin-block: 1.5rem; }
+.correspondence-dialog section { margin-block: 1rem; }
+.correspondence-dialog input[type="search"], .correspondence-dialog input[type="text"],
+.correspondence-dialog input:not([type]), .correspondence-dialog select { max-width: 100%; }
+.correspondence-candidates { list-style: none; padding: 0; }
+.correspondence-candidates li { margin-block: .4rem; overflow-wrap: anywhere; }
 .execution-screen dt { font-weight: 600; }
 .execution-screen dd { margin: .25rem 0; }
 .execution-screen button { max-width: 100%; overflow-wrap: anywhere; }
