@@ -6,7 +6,9 @@
             [alma-spei.api.donors.repository :as repository]
             [alma-spei.common.contracts.correspondence :as contract]
             [alma-spei.common.contracts.donors :as donors]
+            [alma-spei.common.domain.donor-identity :as identity]
             [alma-spei.common.validation :as validation]
+            [clojure.string :as str]
             [next.jdbc :as jdbc])
   (:import [java.util UUID]))
 
@@ -118,6 +120,55 @@
   {:id (str (:id row)) :version (:version row) :mailing-header (:mailing-header row)
    :primary-donor-id (str (:primary-donor-id row)) :is-active (:is-active row)
    :member-ids (mapv :id (:members (snapshot tx row)))})
+
+(defn public-donor [row]
+  (assoc (select-keys row (concat repository/profile-fields [:is-active :version])) :id (str (:id row))))
+
+(defn address-key [row]
+  (let [street (identity/street-key (:street row))
+        postal (identity/postal-key (:postal-code row))
+        city (identity/text-key (:city row))]
+    (when (every? (complement str/blank?) [street postal city]) [street postal city])))
+
+(defn read-donor! [tx value]
+  (when-not (validation/valid? donors/identifier value)
+    (fail! 404 "not-found" "Nie znaleziono darczyńcy."))
+  (or (repository/find-donor tx (UUID/fromString value) false)
+      (fail! 404 "not-found" "Nie znaleziono darczyńcy.")))
+
+(defn donor-group [tx donor]
+  (if-let [row (member-group tx (:id donor))]
+    {:group (public-group tx row)
+     :members (mapv public-donor
+                    (repository/query tx ["SELECT d.* FROM donors d JOIN correspondence_group_members m ON m.donor_id=d.id WHERE m.group_id=? AND m.is_active ORDER BY d.id" (:id row)]))}
+    {:group nil :members []}))
+
+(defn suggestions [tx donor {:keys [limit cursor] :or {limit 25}}]
+  (when-not (:is-active donor)
+    (fail! 409 "inactive-donor" "Wybrany profil jest zarchiwizowany."))
+  (if-let [address (address-key donor)]
+    (let [after (some-> cursor UUID/fromString)
+          candidates (repository/query tx ["SELECT * FROM donors WHERE is_active AND id<>? AND (?::uuid IS NULL OR id>?) ORDER BY id LIMIT 1001" (:id donor) after after])]
+      (loop [remaining candidates matches [] examined 0 last-id nil]
+        (if (or (empty? remaining) (= examined 1000) (= (count matches) limit))
+          {:donors matches :next-cursor (when (seq remaining) (str last-id))}
+          (let [candidate (first remaining)]
+            (recur (rest remaining)
+                   (cond-> matches (= address (address-key candidate)) (conj (public-donor candidate)))
+                   (inc examined) (:id candidate))))))
+    {:donors [] :next-cursor nil}))
+
+(defn read! [ds token csrf action id input]
+  (jdbc/with-transaction [tx ds]
+    (let [actor (auth/authorize! tx token false false)]
+      (when-not (and csrf (crypto/equal? (:csrf-digest actor) (crypto/digest csrf)))
+        (fail! 403 "csrf" "Sesja formularza wygasła. Odśwież stronę."))
+      (validate! (if (= action :suggestions) contract/suggestions-query [:map {:closed true}]) input)
+      (catalog/lock! tx)
+      (let [donor (read-donor! tx id)]
+        (case action
+          :donor-group (donor-group tx donor)
+          :suggestions (suggestions tx donor input))))))
 
 (defn execute! [ds token csrf action id input]
   (jdbc/with-transaction [tx ds]

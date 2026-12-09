@@ -44,6 +44,12 @@ source membership to an ungrouped target, and rejects merges across different gr
 until staff resolve the memberships. Primary status transfers to the merge target.
 Groups with fewer than two members after a merge dissolve. These rules were approved
 for task 99; other archive and mailing policies remain open.
+
+**Confirmed for task 100 suggestions:** Compare complete street, postal code and
+city using the existing Unicode, case, whitespace, street-prefix and postal-code
+normalizers. Incomplete addresses produce no suggestion. This supports manual
+correspondence selection only and does not approve identity matching or automatic
+grouping from a shared address.
 - Deliberate reprocessing and undo/reimport policy; latest-eligible-import behavior after an undo; source/staging retention and audit visibility.
 - Local account provisioner/reset authority, deactivation process and future identity infrastructure.
 - Lawful basis, privacy notices, access/export/deletion handling, retention and legal holds; hospice privacy owner approval before real data.
