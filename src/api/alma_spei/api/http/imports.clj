@@ -45,7 +45,7 @@
     (when (and (= extension "csv") (not (#{"," ";"} separator))) (limits/reject! "invalid-structure"))
     (let [measured (with-open [input (io/input-stream file)] (fingerprint/measure input limits/file-bytes))
           batch (:batch (if retry-id
-                          (service/retry! ds token retry-id retry measured source)
+                          (service/retry! ds token retry-id retry measured source filename)
                           (service/reserve! ds token metadata measured)))]
       (try
         (let [result (parse! file extension separator)]

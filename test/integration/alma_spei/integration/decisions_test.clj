@@ -51,6 +51,65 @@
                             id (UUID/fromString (:id donor)) (LocalDate/of 2026 1 2) (:actor fixture/*context*)])
     {:id (str id) :version 1}))
 
+(deftest cancellation-preserves-history-and-allows-one-fresh-attempt
+  (let [contents "2026-01-02;Synthetic Sender;Synthetic evidence;12.3400\n"
+        batch (batch contents)
+        before (canonical)
+        response (call :post (path batch "/cancel") {:version (:version batch) :confirmed true})
+        cancelled (get-in response [:body :batch])
+        bytes (.getBytes contents "UTF-8")
+        fields {"source" "bank" "separator" ";" "retry-batch-id" (:id batch)
+                "version" (str (:version cancelled)) "confirmed" "true"}]
+    (is (= 200 (:status response)))
+    (is (= "cancelled" (:state cancelled)))
+    (is (= before (canonical)))
+    (let [history (call :get "/api/imports?limit=25&offset=0" nil)]
+      (is (= (:id batch) (get-in history [:body :cancellations 0 :batch-id])))
+      (is (= "Synthetic Bank Staff" (get-in history [:body :cancellations 0 :actor-name])))
+      (is (string? (get-in history [:body :cancellations 0 :occurred-at]))))
+    (is (= 1 (:n (repository/one (ds) ["SELECT count(*) AS n FROM import_batch_events WHERE batch_id=?::uuid AND event_type='cancelled' AND actor_id=?"
+                                       (:id batch) (:actor fixture/*context*)]))))
+    (is (= 409 (:status (call :post (path batch "/cancel") {:version (:version batch) :confirmed true}))))
+    (is (= 409 (:status (fixture/upload "synthetic.csv" (.getBytes "different" "UTF-8") fields {}))))
+    (let [fresh (fixture/upload "synthetic.csv" bytes {"source" "bank" "separator" ";"} {})]
+      (is (= 201 (:status fresh)))
+      (is (= (:id batch) (get-in fresh [:body :batch :retry-of])))
+      (is (= (:file-id batch) (get-in fresh [:body :batch :file-id]))))
+    (is (= 409 (:status (fixture/upload "synthetic.csv" bytes fields {}))))
+    (is (= before (canonical)))))
+
+(deftest cancellation-serializes-concurrent-requests
+  (let [batch (batch) gate (promise)
+        cancel #(future @gate (call :post (path batch "/cancel") {:version (:version batch) :confirmed true}))
+        attempts [(cancel) (cancel)]]
+    (deliver gate true)
+    (is (= #{200 409} (set (map (comp :status deref) attempts))))
+    (is (= 1 (:n (repository/one (ds) ["SELECT count(*) AS n FROM import_batch_events WHERE batch_id=?::uuid AND event_type='cancelled'" (:id batch)]))))))
+
+(deftest cancellation-requires-csrf-and-refuses-committed-imports
+  (let [batch (batch) request {:version (:version batch) :confirmed true}]
+    (is (= 403 (:status (call :post (path batch "/cancel") request
+                              {:headers (dissoc (assoc (fixture/headers) "content-type" "application/json") "x-csrf-token")}))))
+    (repository/query (ds) ["UPDATE import_batches SET state='committed',reviewed_rows=valid_rows WHERE id=?::uuid" (:id batch)])
+    (is (= 409 (:status (call :post (path batch "/cancel") request)))))
+  (let [batch (batch "2026-01-03;Synthetic Other;Synthetic evidence;20\n")]
+    (repository/query (ds) ["UPDATE import_batches SET state='approved',reviewed_rows=valid_rows WHERE id=?::uuid" (:id batch)])
+    (is (= 200 (:status (call :post (path batch "/cancel") {:version (:version batch) :confirmed true}))))))
+
+(deftest cancelled-file-may-be-retried-as-another-source
+  (let [contents "2026-01-02;Synthetic Sender;Synthetic evidence;12.3400\n"
+        batch (batch contents)
+        cancelled (get-in (call :post (path batch "/cancel") {:version (:version batch) :confirmed true}) [:body :batch])
+        response (fixture/upload "synthetic.csv" (.getBytes contents "UTF-8")
+                                 {"source" "master" "separator" ";" "retry-batch-id" (:id batch)
+                                  "version" (str (:version cancelled)) "confirmed" "true"} {})
+        retry (get-in response [:body :batch])]
+    ;; The bank-shaped file is invalid as a master workbook, but a new linked attempt was created.
+    (is (= "failed" (:state retry)))
+    (is (= "master" (:source-type retry)))
+    (is (= (:id batch) (:retry-of retry)))
+    (is (= (:file-id batch) (:file-id retry)))))
+
 (deftest saved-decisions-are-attributed-versioned-and-reloadable-without-canonical-writes
   (let [batch (batch) donor (review-fixture/create-donor "Synthetic Existing" true) before (canonical)
         request (input batch donor) response (save batch request) current (updated-batch response)

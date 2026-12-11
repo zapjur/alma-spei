@@ -20,7 +20,9 @@
 (defn next-id [db] (inc (get db :imports-sequence 0)))
 (defn open [db [_ batch]]
   (-> db (assoc :imports (cond-> (assoc initial-state :form-key (next-id db))
-                           (and batch (= "bank" (:source-type batch)) (= "undone" (:state batch))) (assoc :status :retry-ready :batch batch)))
+                           (and batch (or (= "cancelled" (:state batch))
+                                          (and (= "bank" (:source-type batch)) (= "undone" (:state batch)))))
+                           (assoc :status :retry-ready :batch batch :source (:source-type batch))))
       (assoc :imports-sequence (next-id db))))
 (defn close [db _] {:db (-> db (dissoc :imports) (assoc :imports-sequence (next-id db))) :imports/abort nil})
 (defn choose-file [db [_ file]]
@@ -28,7 +30,8 @@
     (update db :imports assoc :file (when file (select-keys file [:name :size])) :error (when file (file-error file)) :columns nil) db))
 (defn choose-source [db [_ source]]
   (let [state (:imports db)]
-    (if (and (#{:idle :error :failed} (:status state))
+    (if (and (or (#{:idle :error :failed} (:status state))
+                 (and (= :retry-ready (:status state)) (= "cancelled" (get-in state [:batch :state]))))
              (validation/valid? contract/source source))
       (assoc-in db [:imports :source] source)
       db)))
@@ -36,9 +39,9 @@
   (if (and (:imports db) (not (active? (:imports db))) (contains? #{"" "," ";"} value))
     (assoc-in db [:imports :separator] value) db))
 (defn retry-available? [{:keys [source status batch]}]
-  (and (= source (:source-type batch))
+  (and (or (= source (:source-type batch)) (= "cancelled" (:state batch)))
        (or (and (= :failed status) (= "failed" (:state batch)))
-           (and (= :retry-ready status) (= "undone" (:state batch))))))
+           (and (= :retry-ready status) (#{"undone" "cancelled"} (:state batch))))))
 
 (defn start [db [_ file csrf retry? confirmed? policy]]
   (let [{:keys [batch source status] :as state} (:imports db)

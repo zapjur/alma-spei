@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.execution-views
   (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.imports.cancellation :as cancellation]
             [alma-spei.common.contracts.execution :as contract]
             [alma-spei.ui.imports.execution-events :as events]
             [alma-spei.ui.imports.execution-effects]
@@ -57,8 +58,9 @@
         (when (:recovery-checked state)
           [:div [:p "Odczytano bieżący stan. Poprzednie żądanie może nadal trwać. Możesz odświeżyć wynik albo jawnie ponowić dokładnie to samo żądanie."]
            [:button {:type "button" :on-click #(rf/dispatch [:execution/retry-exact csrf])} "Ponów dokładnie to żądanie"]])])]))
-(defn history-panel [state]
-  (let [history (:history state) data (:data history) uploaders (into {} (map (juxt :id :display-name) (:uploaders data)))]
+(defn history-panel [state csrf]
+  (let [history (:history state) data (:data history) uploaders (into {} (map (juxt :id :display-name) (:uploaders data)))
+        cancellations (into {} (map (juxt :batch-id identity) (:cancellations data)))]
     [:section [:header {:class "page-heading"}
                [:p {:class "eyebrow"} "IMPORTY"]
                [:h2 {:tab-index -1 :ref uploads/focus-heading} "Historia importów"]
@@ -71,6 +73,10 @@
        [:article {:class "execution-history-entry"}
         [:div {:class "history-entry-heading"} [:h3 (:original-filename batch)] [:span {:class "state-badge"} (get uploads/states (:state batch))]]
         [:p (str (display/timestamp (:created-at batch)) " · " (get uploaders (:created-by batch)))]
+        (when-let [event (get cancellations (:id batch))]
+          [:p (str "Anulowano: " (:actor-name event) " · " (display/timestamp (:occurred-at event)))])
+        (when (cancellation/eligible? batch) [cancellation/button batch csrf])
+        (when (= "cancelled" (:state batch)) [link {:mode :reimport :batch-id (:id batch)} "Wczytaj ten sam plik ponownie"])
         (when (= "bank" (:source-type batch))
           (if (= "review" (:state batch))
             [:a {:class "button-primary" :href (str "#review/" (:id batch) "/0")} "Kontynuuj sprawdzanie przelewów"]
@@ -203,13 +209,13 @@
      (when (:modal state) [undo-dialog state csrf])]))
 (defn reimport-panel [state refresh-session csrf]
   (let [slot (:outcome state) data (:data slot) batch (:batch data)]
-    [:section [:h2 {:tab-index -1 :ref uploads/focus-heading} "Nowa próba po cofnięciu importu"]
+    [:section [:h2 {:tab-index -1 :ref uploads/focus-heading} "Nowa próba importu"]
      [error-panel slot #(rf/dispatch [:execution/check])] [loading slot]
      (when data
-       (if (= "undone" (:state batch))
+       (if (#{"undone" "cancelled"} (:state batch))
          [:<> [:p (str "Poprzedni plik: " (:original-filename batch) ", próba " (:attempt-number batch) ". Wybierz ponownie ten sam plik. Wymagana jest nowa weryfikacja wszystkich wierszy.")]
           [uploads/panel refresh-session csrf batch]]
-         [:p {:role "alert"} "Ten import nie jest cofnięty. Sprawdź aktualną historię i wybierz właściwą próbę."]))]))
+         [:p {:role "alert"} "Ten import nie jest cofnięty ani anulowany. Sprawdź aktualną historię i wybierz właściwą próbę."]))]))
 (defn panel [refresh-session csrf route]
   (r/with-let [last-route (volatile! route) _ (rf/dispatch-sync [:execution/open route (.now js/Date)])
                timer (js/setInterval #(rf/dispatch [:execution/tick (.now js/Date)]) 1000)
@@ -222,6 +228,6 @@
        (if (:session-error state)
          [:div [:p {:role "alert"} (if (= :forbidden (:session-error state)) "Nie masz dostępu do tego widoku. Sprawdź stan sesji." display/session-ended)]
           [:button {:type "button" :on-click #(do (refresh-session) (rf/dispatch [:execution/open route (.now js/Date)]))} "Odśwież sesję"]]
-         (case (get-in state [:route :mode]) :history [history-panel state] :confirm [confirmation-panel state csrf]
+         (case (get-in state [:route :mode]) :history [history-panel state csrf] :confirm [confirmation-panel state csrf]
                :batch [outcome-panel state csrf] :reimport [reimport-panel state refresh-session csrf] nil))])
     (finally (js/clearInterval timer) (.removeEventListener js/window "beforeunload" before-unload) (rf/dispatch-sync [:execution/close]))))

@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports-test
   (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.imports.cancellation :as cancellation]
             [alma-spei.ui.imports.decision-views :as decisions]
             [alma-spei.ui.imports.effects :as effects]
             [alma-spei.ui.imports.events :as events]
@@ -25,6 +26,17 @@
                       (events/separator [:imports/separator ";"])))
 (defn started [] (events/start (selected) [:imports/start :synthetic-file "synthetic-csrf" false false]))
 (defn ready [] (:db (events/finished (:db (started)) [:imports/finished 2 {:data data}])))
+
+(deftest cancelled-attempt-can-be-retried-with-another-source
+  (let [cancelled (assoc batch :state "cancelled" :source-type "master")
+        opened (events/open {} [:imports/open cancelled])
+        changed (events/choose-source opened [:imports/choose-source "tax"])]
+    (is (= "master" (get-in opened [:imports :source])))
+    (is (= "tax" (get-in changed [:imports :source])))
+    (is (events/retry-available? (:imports changed)))
+    (is (cancellation/eligible? (assoc batch :state "review")))
+    (is (cancellation/eligible? (assoc batch :state "approved")))
+    (is (not (cancellation/eligible? (assoc batch :state "committed"))))))
 
 (deftest client-file-preflight-and-explicit-csv-separator
   (is (nil? (events/file-error descriptor)))

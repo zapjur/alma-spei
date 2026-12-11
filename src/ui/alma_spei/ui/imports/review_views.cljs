@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.review-views
   (:require [alma-spei.ui.imports.review-location :as location]
+            [alma-spei.ui.imports.cancellation :as cancellation]
             [alma-spei.ui.display :as display]
             [alma-spei.ui.imports.review-events]
             [alma-spei.ui.imports.decision-views :as decisions]
@@ -237,7 +238,11 @@
         (when (= stage :summary) [decisions/panel state csrf])])]))
 (defn batch-panel [state csrf]
   (if (:resolving state) [exception-panel state csrf]
-      ^{:key (get-in state [:work :batch-id])} [automatic/panel state csrf]))
+      (let [batch (get-in state [:automation :data :batch])]
+        [:<>
+         ^{:key (get-in state [:work :batch-id])} [automatic/panel state csrf]
+         (when (and (= :ready (get-in state [:automation :status])) batch (cancellation/eligible? batch))
+           [cancellation/button batch csrf])])))
 
 (defn panel [refresh-session route csrf]
   (r/with-let [last-route (volatile! route)
