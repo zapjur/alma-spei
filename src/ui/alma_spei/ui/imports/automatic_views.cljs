@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.automatic-views
   (:require [alma-spei.common.contracts.reconciliation :as contract]
+            [alma-spei.common.domain.currencies :as currencies]
             [alma-spei.ui.display :as display]
             [alma-spei.ui.imports.decision-views :as decisions]
             [alma-spei.ui.imports.review-location :as location]
@@ -22,8 +23,10 @@
      [:h3 "Ustawienia źródła — raz dla całego pliku"]
      [:p "Plik nie zawiera osobnych kolumn waluty i typu darczyńcy. Potwierdź walutę; typ nowych darczyńców możesz pozostawić do wyjaśnienia."]
      [:label {:for "automatic-currency"} "Waluta przelewów"
-      [:input {:id "automatic-currency" :required true :pattern "[A-Z]{3}" :max-length 3 :placeholder "np. PLN"
-               :value (:currency @policy) :on-change #(swap! policy assoc :currency (.toUpperCase (.. % -target -value)))}]]
+      [:select {:id "automatic-currency" :required true
+                :value (:currency @policy) :on-change #(swap! policy assoc :currency (.. % -target -value))}
+       [:option {:value ""} "— wybierz walutę —"]
+       (for [currency currencies/values] ^{:key currency} [:option {:value currency} currency])]]
      [:label {:for "automatic-type"} "Typ nowych darczyńców, jeśli znany dla tego źródła"
       [:select {:id "automatic-type" :value (or (:new-donor-type @policy) "") :on-change #(swap! policy assoc :new-donor-type (not-empty (.. % -target -value)))}
        [:option {:value ""} "Nie wiem — pokaż wyjątki"] [:option {:value "individual"} "Osoby"]

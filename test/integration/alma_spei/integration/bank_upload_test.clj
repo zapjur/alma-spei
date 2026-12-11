@@ -69,6 +69,15 @@
 (defn count-of [table] (:n (repository/one (:ds *context*) [(str "SELECT count(*) AS n FROM " table)])))
 (defn canonical-counts [] (mapv count-of ["donors" "donations" "donor_audit_events" "donor_audit_changes"]))
 
+(deftest upload-rejects-unsupported-currency-before-reserving-a-batch
+  (let [bytes (.getBytes fixture/sample-csv "UTF-8")]
+    (doseq [currency ["XYZ" "PNL" "pln" "zł" ""]]
+      (let [response (upload "synthetic.csv" bytes {"source" "bank" "separator" ";" "currency" currency} {})]
+        (is (= 400 (:status response)))
+        (is (= "invalid-currency" (get-in response [:body :code])))))
+    (is (zero? (count-of "import_batches")))
+    (is (= 201 (:status (upload "synthetic.csv" bytes {"source" "bank" "separator" ";" "currency" "PLN"} {}))))))
+
 (deftest successful-csv-and-xlsx-with-complete-paged-report
   (let [csv (upload) xlsx (upload "synthetic.xlsx" (fixture/zip-bytes (fixture/entries)) {"source" "bank"} {})
         batch (get-in csv [:body :batch]) id (:id batch)]

@@ -89,6 +89,8 @@
     (is (= 401 (:status (calls/call :get (url batch) nil {:headers {}}))))
     (is (= 400 (:status (calls/call :get (str (url batch) "?limit=101") nil))))
     (is (= 400 (:status (calls/call :post (url batch) (assoc-in input [:policy :currency] "")))))
+    (doseq [currency ["XYZ" "PNL" "pln" "zł"]]
+      (is (= 400 (:status (calls/call :post (url batch) (assoc-in input [:policy :currency] currency))))))
     (let [result (:body (analyse batch (assoc policy :new-donor-type nil))) page (calls/call :get (str (url batch) "?limit=1&offset=1") nil)]
       (is (= 200 (:status page)))
       (is (= 1 (count (get-in page [:body :exceptions]))))
