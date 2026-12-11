@@ -11,6 +11,13 @@
               :city "Synthetic City" :province nil :is-active true :version 3})
 (def detail {:donor profile :donations [] :donations-total 0})
 
+(deftest province-editor-is-a-select
+  (let [field (views/edit-field {:draft {:province ""}} :province)
+        select (nth field 3)]
+    (is (= :select (first select)))
+    (is (= "" (get-in select [2 1 :value])))
+    (is (= 16 (count (nth select 3))))))
+
 (defn loaded-db []
   (let [opened (events/select-donor {:donors list-events/initial-state} [:donors/select (:id profile)])]
     (:db (events/read-result (:db opened) [:donors/card-loaded :detail 1 {:data detail}]))))

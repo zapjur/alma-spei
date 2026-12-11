@@ -2,11 +2,22 @@
   (:require [alma-spei.common.contracts.donors :as donors]
             [alma-spei.common.contracts.correspondence :as correspondence]
             [alma-spei.common.domain.donors :as domain]
+            [alma-spei.common.domain.provinces :as provinces]
             [alma-spei.common.validation :as validation]
             #?(:clj [clojure.test :refer [deftest is]]
                :cljs [cljs.test :refer-macros [deftest is]])))
 
 (def profile {:entity-type "individual" :name "Synthetic Żółć" :city "Synthetic City"})
+
+(deftest province-values-and-source-normalization
+  (is (= 16 (count provinces/values)))
+  (doseq [value provinces/values]
+    (is (validation/valid? donors/create-donor (assoc profile :province value)))
+    (is (= value (provinces/normalize-source (provinces/ascii-key value)))))
+  (is (= "małopolskie" (provinces/normalize-source "MAŁOPOLSKIE")))
+  (doseq [value ["MALOPOLSKIE" "malopolskie" "małopolskie " "Kraków" ""]]
+    (is (not (validation/valid? donors/create-donor (assoc profile :province value)))))
+  (is (nil? (provinces/normalize-source "Kraków"))))
 
 (deftest correspondence-contract-validates-membership
   (let [a "00000000-0000-0000-0000-000000000001"

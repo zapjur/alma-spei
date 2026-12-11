@@ -1,5 +1,6 @@
 (ns alma-spei.ui.donors.detail-views
-  (:require [alma-spei.ui.donors.detail-effects]
+  (:require [alma-spei.common.domain.provinces :as provinces]
+            [alma-spei.ui.donors.detail-effects]
             [alma-spei.ui.donors.correspondence-views :as correspondence]
             [alma-spei.ui.donors.detail-events :as events]
             [alma-spei.ui.donors.labels :as labels]
@@ -102,9 +103,13 @@
                :on-change #(rf/dispatch [:donors/edit-field field (.. % -target -value)])}]
     [:div {:class "donor-edit-field"}
      [:label {:for id} (get labels/fields field) (when (#{:entity-type :name :city} field) " *")]
-     (if (= field :entity-type)
-       [:select attrs [:option {:value "individual"} "Osoba"] [:option {:value "business"} "Firma"] [:option {:value "organization"} "Organizacja"]]
-       [:input (assoc attrs :type "text" :auto-complete "off" :required (boolean (#{:name :city} field)))])
+     (cond (= field :entity-type)
+           [:select attrs [:option {:value "individual"} "Osoba"] [:option {:value "business"} "Firma"] [:option {:value "organization"} "Organizacja"]]
+           (= field :province)
+           [:select attrs [:option {:value ""} "— nie podano —"]
+            (for [value provinces/values] ^{:key value} [:option {:value value} value])]
+           :else
+           [:input (assoc attrs :type "text" :auto-complete "off" :required (boolean (#{:name :city} field)))])
      (when error [:p {:id (str id "-error") :class "donor-field-error" :role "alert"} error])]))
 
 (defn edit-form [card csrf]

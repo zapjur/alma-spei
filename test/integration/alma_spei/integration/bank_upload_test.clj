@@ -42,6 +42,13 @@
            (f)))))))
 (use-fixtures :each ready)
 
+(deftest master-province-normalization
+  (let [row (fn [value] (master/normalize-row 2 (mapv #(hash-map :value % :type "s")
+                                                      ["Synthetic Donor" "" "" "" value ""])))]
+    (is (= "małopolskie" (get-in (row "MALOPOLSKIE") [:payload :province])))
+    (is (= "valid" (:validation-state (row "MALOPOLSKIE"))))
+    (is (= "invalid" (:validation-state (row "Synthetic Unknown"))))))
+
 (defn multipart [filename bytes fields]
   (let [out (ByteArrayOutputStream.)
         write! (fn [text] (.write out (.getBytes ^String text "UTF-8")))]
