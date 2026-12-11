@@ -50,13 +50,14 @@
                      (and confirmed? (retry-available? state))
                      (or (= :failed status) (and (#{:idle :error} status) (nil? batch))))]
     (if (and can-start? (selectable? state) file csrf
-             (or (nil? policy) (validation/valid? reconciliation/policy policy)))
+             (or (nil? policy) (validation/valid? reconciliation/input-policy policy)))
       (let [id (next-id db)]
         {:db (-> db (assoc :imports-sequence id)
                  (update :imports #(cond-> (assoc % :status :uploading :request-id id :error nil :columns nil :progress nil
                                                   :sent? false :rows [] :policy policy :automation-csrf csrf)
                                      (not retry?) (dissoc :batch :batch-id))))
          :imports/upload (cond-> {:request-id id :file file :csrf csrf :separator (:separator state) :source source}
+                           policy (assoc :currency (:currency policy))
                            retry? (assoc :retry {:id (:id batch) :version (:version batch)}))})
       {:db db})))
 (defn progress [db [_ id percent sent?]]

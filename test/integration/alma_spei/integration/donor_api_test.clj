@@ -63,6 +63,14 @@
 
 (defn donor-path [donor] (str "/api/donors/" (:id donor)))
 
+(deftest province-validation-at-the-http-boundary
+  (let [created (create! (assoc profile :province "małopolskie"))]
+    (is (= "małopolskie" (:province created)))
+    (doseq [value ["MALOPOLSKIE" "malopolskie" "małopolskie " "Synthetic City"]]
+      (is (= 400 (:status (call :post "/api/donors" (assoc profile :province value)))))
+      (is (= 400 (:status (call :put (donor-path created) (assoc profile :version 1 :province value))))))
+    (is (= 200 (:status (call :put (donor-path created) (assoc profile :version 1 :province nil)))))))
+
 (defn group-action [action id input]
   (let [{:keys [ds token csrf]} *context*]
     (correspondence/execute! ds token csrf action id input)))

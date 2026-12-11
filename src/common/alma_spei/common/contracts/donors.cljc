@@ -1,5 +1,6 @@
 (ns alma-spei.common.contracts.donors
   (:require [alma-spei.common.domain.donors :as domain]
+            [alma-spei.common.domain.provinces :as provinces]
             [alma-spei.common.validation :as validation]))
 
 (def entity-type [:enum "individual" "business" "organization"])
@@ -16,7 +17,7 @@
    [:first-name {:optional true} [:maybe :string]]
    [:street {:optional true} [:maybe :string]]
    [:postal-code {:optional true} [:maybe postal-code]]
-   [:province {:optional true} [:maybe :string]]])
+   [:province {:optional true} [:maybe (into [:enum] provinces/values)]]])
 
 (def create-donor (into [:map {:closed true}] profile-fields))
 (def update-donor (into [:map {:closed true} [:version version]] profile-fields))
@@ -109,7 +110,7 @@
    :first-name "Imię musi być tekstem."
    :street "Ulica musi być tekstem."
    :postal-code "Podaj kod pocztowy w formacie XX-XXX."
-   :province "Województwo musi być tekstem."
+   :province "Wybierz województwo z listy albo pozostaw pole puste."
    :version "Nieprawidłowa wersja danych. Odśwież formularz."
    :id "Nieprawidłowy identyfikator darczyńcy."
    :target-id "Wybierz prawidłowy profil docelowy."

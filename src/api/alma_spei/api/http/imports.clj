@@ -11,6 +11,7 @@
             [alma-spei.api.imports.review :as review]
             [alma-spei.common.contracts.review :as review-contract]
             [alma-spei.common.contracts.imports :as contract]
+            [alma-spei.common.domain.currencies :as currencies]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [ring.middleware.multipart-params :as multipart]
@@ -21,10 +22,13 @@
 (defonce parser-permit (Semaphore. 1))
 
 (defn parse-options [params]
-  (when-not (and (every? #{"file" "source" "separator" "retry-batch-id" "version" "confirmed"} (keys params))
+  (when-not (and (every? #{"file" "source" "separator" "retry-batch-id" "version" "confirmed" "currency"} (keys params))
                  (contains? #{"bank" "master" "tax"} (get params "source"))
                  (every? #(and (string? %) (<= (count %) 255)) (vals (dissoc params "file"))))
     (limits/reject! "invalid-structure"))
+  (when (and (contains? params "currency")
+             (or (not= "bank" (get params "source")) (not (currencies/allowed (get params "currency")))))
+    (service/fail! 400 "invalid-currency" "Wybierz prawidłową walutę z listy."))
   (let [retry-id (get params "retry-batch-id") version (get params "version") confirmed (get params "confirmed")]
     (when (and (not retry-id) (or version confirmed)) (limits/reject! "invalid-structure"))
     (cond-> {:source (get params "source") :separator (get params "separator")}
@@ -90,7 +94,7 @@
           ;; Include multipart epilogue bytes in the whole-request budget.
           (io/copy body (java.io.OutputStream/nullOutputStream))
           (when-not (and (= @files 1) (map? (get params "file"))
-                         (<= (count (dissoc params "file")) 5)) (limits/reject! "invalid-structure"))
+                         (<= (count (dissoc params "file")) 6)) (limits/reject! "invalid-structure"))
           {:status 201 :body (process-file! ds token (.toFile file) (get-in params ["file" :filename]) options)})
         (finally
           (Files/deleteIfExists file)

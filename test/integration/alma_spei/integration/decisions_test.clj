@@ -109,6 +109,11 @@
     (is (= "master" (:source-type retry)))
     (is (= (:id batch) (:retry-of retry)))
     (is (= (:file-id batch) (:file-id retry)))))
+(deftest payment-decision-rejects-unsupported-currency
+  (let [batch (batch) donor (review-fixture/create-donor "Synthetic Existing" true) request (input batch donor)]
+    (doseq [currency ["XYZ" "PNL" "pln" "zł" ""]]
+      (is (= 400 (:status (save batch (assoc-in request [:financial :currency] currency))))))
+    (is (= 200 (:status (save batch request))))))
 
 (deftest saved-decisions-are-attributed-versioned-and-reloadable-without-canonical-writes
   (let [batch (batch) donor (review-fixture/create-donor "Synthetic Existing" true) before (canonical)
@@ -268,11 +273,11 @@
                      (repository/query (ds) ["INSERT INTO import_preview_items(preview_id,ordinal,kind,payload) VALUES (?,99,'new-payment','{}'::jsonb)"
                                              (UUID/fromString (get-in ready [:body :preview :id]))])
                      nil (catch SQLException e (.getSQLState e)))))
-    (dotimes [_ 8] (database/rollback-latest! cfg))
+    (dotimes [_ 9] (database/rollback-latest! cfg))
     (is (= before (canonical)))
     (migratus/migrate cfg)
     (is (= 0 (count-of "import_review_events")))
-    (is (= 12 (:n (repository/one (:migrator database/*database*) ["SELECT count(*) AS n FROM schema_migrations"]))))))
+    (is (= 13 (:n (repository/one (:migrator database/*database*) ["SELECT count(*) AS n FROM schema_migrations"]))))))
 
 (deftest authorization-closed-inputs-and-archived-targets
   (let [batch (batch) donor (review-fixture/create-donor "Synthetic Archived" false) input (input batch donor)
