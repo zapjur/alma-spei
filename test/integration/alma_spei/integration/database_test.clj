@@ -59,7 +59,7 @@
     (migratus/migrate cfg)
     (is (db/ready? runtime 1))
     (let [history (jdbc/execute! migrator ["SELECT * FROM schema_migrations"])]
-      (is (= 12 (count history)))
+      (is (= 13 (count history)))
       (migratus/migrate cfg)
       (is (= history (jdbc/execute! migrator ["SELECT * FROM schema_migrations"]))))
     (is (= 1 (:application_metadata/foundation_version
@@ -76,7 +76,7 @@
                    (jdbc/execute! tx ["INSERT INTO transaction_probe VALUES (?)" 2])
                    (throw (ex-info "Synthetic failure" {})))))
     (is (= [1] (map :transaction_probe/id (jdbc/execute! migrator ["SELECT id FROM transaction_probe"]))))
-    (dotimes [_ 12] (rollback-latest! cfg))
+    (dotimes [_ 13] (rollback-latest! cfg))
     (is (false? (db/ready? runtime 1)))
     (migratus/migrate cfg)
     (is (db/ready? runtime 1))))
@@ -86,6 +86,25 @@
         cfg (assoc (migrations/migration-config ds) :migration-dir "failed-migrations")]
     (is (thrown? Exception (migratus/migrate cfg)))
     (is (nil? (:probe (first (jdbc/execute! ds ["SELECT to_regclass('public.failed_probe') AS probe"])))))))
+
+(deftest province-migration-preserves-history-and-stops-on-unknown-values
+  (let [{:keys [migrator runtime]} *database*
+        cfg (migrations/migration-config migrator)
+        actor (UUID/randomUUID) donor (UUID/randomUUID) unknown (UUID/randomUUID)]
+    (migratus/migrate cfg)
+    (migratus/down cfg 202612110001)
+    (jdbc/execute! runtime ["INSERT INTO users (id,username,display_name) VALUES (?,'synthetic.province','Synthetic Staff')" actor])
+    (jdbc/execute! runtime ["INSERT INTO donors (id,entity_type,name,province,created_by,updated_by) VALUES (?,'individual','Synthetic Donor','MALOPOLSKIE',?,?)" donor actor actor])
+    (jdbc/execute! runtime ["INSERT INTO donors (id,entity_type,name,province,created_by,updated_by) VALUES (?,'individual','Synthetic Other','Unknown',?,?)" unknown actor actor])
+    (is (thrown? Exception (migratus/migrate cfg)))
+    (is (= "MALOPOLSKIE" (:donors/province (first (jdbc/execute! runtime ["SELECT province FROM donors WHERE id=?" donor])))))
+    (jdbc/execute! runtime ["UPDATE donors SET province=NULL WHERE id=?" unknown])
+    (migratus/migrate cfg)
+    (let [row (first (jdbc/execute! runtime ["SELECT province,version FROM donors WHERE id=?" donor]))]
+      (is (= "małopolskie" (:donors/province row)))
+      (is (= 2 (:donors/version row))))
+    (is (= 1 (count (jdbc/execute! runtime ["SELECT e.id FROM donor_audit_events e JOIN donor_audit_changes c ON e.id=c.event_id WHERE e.donor_id=? AND c.field_name='province'" donor]))))
+    (is (thrown? java.sql.SQLException (jdbc/execute! runtime ["UPDATE donors SET province='Unknown' WHERE id=?" donor])))))
 
 (deftest correspondence-groups-upgrade-and-constraints
   (let [{:keys [migrator runtime]} *database*
@@ -185,7 +204,7 @@
           (check-http port "/api/health/ready" 503)
           (migratus/migrate (migrations/migration-config (:migrator *database*)))
           (check-http port "/api/health/ready" 200)
-          (dotimes [_ 12] (rollback-latest! (migrations/migration-config (:migrator *database*))))
+          (dotimes [_ 13] (rollback-latest! (migrations/migration-config (:migrator *database*))))
           (finally (system/stop! running)))))))
 
 (defn staged-source! [runtime actor source hash-digit]

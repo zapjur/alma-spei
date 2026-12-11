@@ -1,5 +1,15 @@
 # Decisions and open questions
 
+## CONFIRMED — province selection (#92)
+
+Province is optional and manual entry accepts only the 16 canonical Polish
+voivodeship names. Master imports match those names ignoring letter case and
+Polish diacritics; other nonblank values make the row invalid. The migration
+normalizes only recognized existing values, records an automated audit event and
+advances the donor version so a later import undo cannot silently overwrite it.
+It stops without exposing donor values if an existing province is unrecognized;
+staff must correct such values before retrying. No new dependency is required.
+
 Updated 2026-10-25 from stakeholder instructions. CONFIRMED denotes explicit requirements, PROPOSED denotes unapproved design, and OPEN denotes missing evidence or approval. The baseline initially authorized documentation only. The Milestone 1 approval below authorizes the foundation implementation.
 
 ## CONFIRMED — product and engineering

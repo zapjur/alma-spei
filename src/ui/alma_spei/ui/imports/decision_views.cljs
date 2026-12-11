@@ -1,6 +1,7 @@
 (ns alma-spei.ui.imports.decision-views
-  (:require [alma-spei.ui.display :as display]
-            [alma-spei.common.domain.currencies :as currencies]
+  (:require [alma-spei.common.domain.currencies :as currencies]
+            [alma-spei.common.domain.provinces :as provinces]
+            [alma-spei.ui.display :as display]
             [alma-spei.ui.imports.decision-events :as events]
             [alma-spei.ui.imports.navigation :as navigation]
             [alma-spei.ui.imports.review-location :as location]
@@ -60,9 +61,13 @@
      [:div {:class "donor-edit-grid"}
       (for [field [:name :city :first-name :street :postal-code :province]]
         ^{:key field} [:label {:for (str "proposal-" (name field))} (get labels/fields field)
-                       [:input {:id (str "proposal-" (name field)) :value (get-in form [:profile field]) :max-length 500
-                                :required (contains? #{:name :city} field) :disabled (not (events/editable? (:editor state)))
-                                :on-change #(rf/dispatch [:decision/proposal-field field (.. % -target -value)])}]])]
+                       (let [attrs {:id (str "proposal-" (name field)) :value (get-in form [:profile field])
+                                    :disabled (not (events/editable? (:editor state)))
+                                    :on-change #(rf/dispatch [:decision/proposal-field field (.. % -target -value)])}]
+                         (if (= field :province)
+                           [:select attrs [:option {:value ""} "— nie podano —"]
+                            (for [value provinces/values] ^{:key value} [:option {:value value} value])]
+                           [:input (assoc attrs :max-length 500 :required (contains? #{:name :city} field))]))])]
      (when-not (:id form)
        [:<>
         [:label [:input {:type "checkbox" :checked (:checked-existing form)
