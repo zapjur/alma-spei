@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.views
   (:require [alma-spei.ui.display :as display]
+            [alma-spei.common.domain.currencies :as currencies]
             [alma-spei.common.contracts.imports :as contract]
             [alma-spei.ui.imports.effects]
             [alma-spei.ui.imports.events :as events]
@@ -88,8 +89,10 @@
          [:fieldset {:class "file-policy" :disabled busy?}
           [:legend "Ustawienia źródła — raz dla całego pliku"]
           [:label {:for "import-currency"} "Waluta przelewów"
-           [:input {:id "import-currency" :required true :pattern "[A-Z]{3}" :max-length 3 :placeholder "np. PLN"
-                    :value (:currency @policy) :on-change #(swap! policy assoc :currency (str/upper-case (.. % -target -value)))}]]
+           [:select {:id "import-currency" :required true
+                     :value (:currency @policy) :on-change #(swap! policy assoc :currency (.. % -target -value))}
+            [:option {:value ""} "— wybierz walutę —"]
+            (for [currency currencies/values] ^{:key currency} [:option {:value currency} currency])]]
           [:label {:for "import-donor-type"} "Typ nowych darczyńców, jeśli jest znany dla tego pliku"
            [:select {:id "import-donor-type" :value (or (:new-donor-type @policy) "")
                      :on-change #(swap! policy assoc :new-donor-type (not-empty (.. % -target -value)))}

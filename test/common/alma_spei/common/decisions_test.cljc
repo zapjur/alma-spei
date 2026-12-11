@@ -1,5 +1,7 @@
 (ns alma-spei.common.decisions-test
   (:require [alma-spei.common.contracts.decisions :as contract]
+            [alma-spei.common.contracts.reconciliation :as reconciliation]
+            [alma-spei.common.domain.currencies :as currencies]
             [alma-spei.common.contracts.execution :as execution]
             [alma-spei.common.validation :as validation]
             #?(:clj [clojure.test :refer [deftest is]] :cljs [cljs.test :refer-macros [deftest is]])))
@@ -8,6 +10,16 @@
 (def input {:catalog-version 1 :batch-version 2 :version 0 :kind "existing-donor" :donor-id identifier :proposal-id nil
             :target-version 1 :financial {:currency nil :evidence "" :disposition "unresolved" :overlap-checked false}
             :donation-id nil :donation-version nil})
+
+(deftest supported-currencies-apply-only-to-new-input
+  (doseq [value currencies/values]
+    (is (validation/valid? contract/decision-input (assoc-in input [:financial :currency] value)))
+    (is (validation/valid? reconciliation/input-policy {:currency value :new-donor-type nil})))
+  (doseq [value ["XYZ" "PNL" "pln" "zł" "" nil]]
+    (is (not (validation/valid? reconciliation/input-policy {:currency value :new-donor-type nil})))
+    (when (some? value)
+      (is (not (validation/valid? contract/decision-input (assoc-in input [:financial :currency] value))))))
+  (is (validation/valid? reconciliation/policy {:currency "XYZ" :new-donor-type nil})))
 (deftest incomplete-identity-can-be-saved-without-invented-financial-facts
   (is (validation/valid? contract/decision-input input))
   (is (not (contract/complete? input)))

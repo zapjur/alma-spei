@@ -357,3 +357,11 @@ adds staged transactional analysis and identity-resolution APIs with no schema o
 dependency change. Human decisions remain preserved; canonical application still
 requires the immutable preview and explicit approval. Production sender conventions,
 stable bank payment identity, refunds and operational/privacy approvals remain OPEN.
+
+## CONFIRMED — currency selection (#93)
+
+New bank import settings and payment decisions support PLN, EUR, USD, GBP and
+CHF. Staff explicitly select the file currency. Historic recorded currency
+codes remain readable; accepting a new code requires an approved list change.
+Legacy uploads without a currency parameter remain supported for existing API
+clients, but any supplied currency is validated before an import is reserved.

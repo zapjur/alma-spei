@@ -1,7 +1,8 @@
 (ns alma-spei.common.contracts.decisions
   (:require [alma-spei.common.contracts.imports :as imports]
             [alma-spei.common.contracts.donors :as donors]
-            [alma-spei.common.domain.donors :as domain]))
+            [alma-spei.common.domain.donors :as domain]
+            [alma-spei.common.domain.currencies :as currencies]))
 
 (def version imports/positive-integer)
 (def expected [:int {:min 0 :max imports/safe-maximum}])
@@ -10,6 +11,7 @@
 (def financial [:map {:closed true} [:currency [:maybe currency]] [:evidence [:string {:max 500}]]
                 [:disposition [:enum "unresolved" "new" "existing" "same-file"]] [:overlap-checked :boolean]
                 [:duplicate-of {:optional true} duplicate-locator]])
+(def financial-input (assoc financial 2 [:currency [:maybe currencies/schema]]))
 (def proposal-create [:map {:closed true} [:batch-version version] [:catalog-version version] [:profile donors/create-donor]
                       [:checked-existing [:= true]] [:checked-proposals [:= true]]])
 (def proposal-update [:map {:closed true} [:batch-version version] [:version version] [:profile donors/create-donor]])
@@ -27,7 +29,9 @@
    [:donor-id [:maybe imports/identifier]] [:proposal-id [:maybe imports/identifier]] [:target-version [:maybe version]]
    [:financial [:maybe financial]] [:donation-id [:maybe imports/identifier]] [:donation-version [:maybe version]]])
 (def decision-input
-  [:and (into [:map {:closed true} [:batch-version version] [:catalog-version version] [:version expected]] decision-fields) [:fn target-valid?]])
+  [:and (into [:map {:closed true} [:batch-version version] [:catalog-version version] [:version expected]]
+              (map #(if (= :financial (first %)) [:financial [:maybe financial-input]] %) decision-fields))
+   [:fn target-valid?]])
 (def preview-input [:map {:closed true} [:batch-version version]])
 (def payments-query [:map {:closed true} [:donor-id imports/identifier]
                      [:limit {:optional true} [:int {:min 1 :max 100}]] [:offset {:optional true} imports/row-count]])

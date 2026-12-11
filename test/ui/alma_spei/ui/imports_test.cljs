@@ -26,6 +26,13 @@
 (defn started [] (events/start (selected) [:imports/start :synthetic-file "synthetic-csrf" false false]))
 (defn ready [] (:db (events/finished (:db (started)) [:imports/finished 2 {:data data}])))
 
+(deftest currency-selection-is-required-for-the-new-policy
+  (let [db (selected)
+        invalid (events/start db [:imports/start :synthetic-file "synthetic-csrf" false false {:currency "XYZ" :new-donor-type nil}])
+        valid (events/start db [:imports/start :synthetic-file "synthetic-csrf" false false {:currency "PLN" :new-donor-type nil}])]
+    (is (nil? (:imports/upload invalid)))
+    (is (= "PLN" (get-in valid [:imports/upload :currency])))))
+
 (deftest client-file-preflight-and-explicit-csv-separator
   (is (nil? (events/file-error descriptor)))
   (is (nil? (events/file-error {:name "SYNTHETIC.XLSX" :size 10})))

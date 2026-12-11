@@ -51,6 +51,12 @@
                             id (UUID/fromString (:id donor)) (LocalDate/of 2026 1 2) (:actor fixture/*context*)])
     {:id (str id) :version 1}))
 
+(deftest payment-decision-rejects-unsupported-currency
+  (let [batch (batch) donor (review-fixture/create-donor "Synthetic Existing" true) request (input batch donor)]
+    (doseq [currency ["XYZ" "PNL" "pln" "zł" ""]]
+      (is (= 400 (:status (save batch (assoc-in request [:financial :currency] currency))))))
+    (is (= 200 (:status (save batch request))))))
+
 (deftest saved-decisions-are-attributed-versioned-and-reloadable-without-canonical-writes
   (let [batch (batch) donor (review-fixture/create-donor "Synthetic Existing" true) before (canonical)
         request (input batch donor) response (save batch request) current (updated-batch response)
