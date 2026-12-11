@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.views
   (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.imports.cancellation :as cancellation]
             [alma-spei.common.domain.currencies :as currencies]
             [alma-spei.common.contracts.imports :as contract]
             [alma-spei.ui.imports.effects]
@@ -61,7 +62,7 @@
                              (rf/dispatch [:imports/start selected csrf retry? @confirmed (when bank? @policy)])))}
        [:h3 "Wybierz dokument"]
        [:label {:for "import-source"} "Typ dokumentu"
-        [:select {:id "import-source" :value source :disabled (or busy? retry-only?)
+        [:select {:id "import-source" :value source :disabled (or busy? (and retry-only? (not= "cancelled" (get-in state [:batch :state]))))
                   :on-change (fn [event]
                                (reset! confirmed false)
                                (rf/dispatch [:imports/choose-source (.. event -target -value)]))}
@@ -229,6 +230,7 @@
          session-error? [:button {:type "button" :on-click refresh-session} "Odśwież sesję"]
          report? [:<>
                   [summary state]
+                  (when (and batch (cancellation/eligible? batch)) [cancellation/button batch csrf])
                   (when (and (= "bank" (:source-type batch)) (= "review" (:state batch)))
                     [:div {:class "next-step-card"}
                      [:div [:h3 "Następny krok: dopasuj darczyńców"]
@@ -241,6 +243,7 @@
                                 [:a {:href "#imports/history/0"} "Otwórz historię importów"]]
          :else [:<>
                 (when batch [summary state])
+                (when (and batch (cancellation/eligible? batch)) [cancellation/button batch csrf])
                 (when (or (nil? batch) (contains? #{:failed :retry-ready :uploading} status))
                   ^{:key (str (:form-key state) ":" (if (= status :failed) "retry" "upload"))} [upload-form state csrf])
                 (when (= :uploading status) [progress-panel state])])

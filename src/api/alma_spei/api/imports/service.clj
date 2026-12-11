@@ -39,9 +39,15 @@
       (validate! contract/fingerprint measured)
       (when (zero? (:byte-count measured)) (fail! 400 "empty-file" "Plik jest pusty."))
       ;; The future HTTP upload handler must compute this descriptor on the server.
-      (let [file (or (repository/create-file! tx measured)
-                     (fail! 409 "duplicate-file" "Ten plik został już przesłany. Otwórz historię importów."))
-            batch (repository/create-batch! tx (:id file) (:id actor) metadata 1 nil)]
+      (let [created (repository/create-file! tx measured)
+            file (or created (repository/lock-file-by-hash! tx (:file-hash-sha256 measured)))
+            previous (when-not created (repository/latest tx (:id file)))
+            _ (when (and (not created)
+                         (not (and (= "cancelled" (:state previous)) (= (:byte-count file) (:byte-count measured)))))
+                (fail! 409 "duplicate-file" "Ten plik został już przesłany. Otwórz historię importów."))
+            _ (when previous (repository/record-event! tx previous (:id actor) "retry-requested" (:state previous) nil))
+            batch (repository/create-batch! tx (:id file) (:id actor) metadata
+                                            (if previous (inc (:attempt-number previous)) 1) (:id previous))]
         (repository/record-event! tx batch (:id actor) "reserved" nil nil)
         {:batch (public-batch batch)}))))
 
@@ -56,10 +62,25 @@
           (repository/record-event! tx failed (:id actor) "failed" (:state batch) (:failure-code input))
           {:batch (public-batch failed)})))))
 
+(defn cancel! [ds token csrf id input]
+  (jdbc/with-transaction [tx ds]
+    (let [actor (auth/authorize! tx token false false)]
+      (when-not (and csrf (crypto/equal? (:csrf-digest actor) (crypto/digest csrf)))
+        (fail! 403 "csrf" "Sesja formularza wygasła. Odśwież stronę."))
+      (validate! contract/cancel-request input)
+      (let [batch (locked-batch! tx id (:version input))
+            latest (repository/latest tx (:file-id batch))]
+        (when-not (and (= (:id batch) (:id latest)) (#{"review" "approved" "failed" "undone"} (:state batch)))
+          (fail! 409 "ineligible-import" "Nie można anulować tego importu. Odśwież historię."))
+        (let [cancelled (repository/cancel! tx (:id batch))]
+          (repository/record-event! tx cancelled (:id actor) "cancelled" (:state batch) nil)
+          {:batch (public-batch cancelled)})))))
+
 (defn retry!
   ([ds token id input] (retry! ds token id input nil))
   ([ds token id input measured] (retry! ds token id input measured "bank"))
-  ([ds token id input measured source]
+  ([ds token id input measured source] (retry! ds token id input measured source nil))
+  ([ds token id input measured source filename]
    (jdbc/with-transaction [tx ds]
      (let [actor (auth/authorize! tx token false false)]
        (validate! contract/retry-request input)
@@ -69,15 +90,20 @@
            (validate! contract/fingerprint measured)
            (let [file (repository/file-row tx (:file-id batch))]
              (when-not (and (= (:file-hash-sha256 measured) (:fingerprint file))
-                            (= (:byte-count measured) (:byte-count file)) (= source (:source-type batch)))
+                            (= (:byte-count measured) (:byte-count file))
+                            (or (= "cancelled" (:state batch)) (= source (:source-type batch))))
                (fail! 409 "retry-file-mismatch" "Ponowienie wymaga tego samego pliku źródłowego."))))
         ;; Undone attempts retain their file identity and require fresh staging/review.
          (when-not (and (or (= "failed" (:state batch))
+                            (and (= "cancelled" (:state batch)) measured)
                             (and (= "undone" (:state batch)) measured
                                  (:present (repository/one tx ["SELECT EXISTS(SELECT 1 FROM import_undos WHERE batch_id=?) AS present" (:id batch)])))) (= (:id batch) (:id latest)))
            (fail! 409 "ineligible-retry" "Można ponowić tylko ostatni nieudany lub wycofany import tego pliku."))
          (repository/record-event! tx batch (:id actor) "retry-requested" (:state batch) nil)
-         (let [next-batch (repository/create-batch! tx (:file-id batch) (:id actor) batch (inc (:attempt-number batch)) (:id batch))]
+         (let [metadata (cond-> batch
+                          (and (= "cancelled" (:state batch)) measured) (assoc :source-type source :original-filename filename))
+               _ (validate! contract/upload-metadata (select-keys metadata [:source-type :original-filename]))
+               next-batch (repository/create-batch! tx (:file-id batch) (:id actor) metadata (inc (:attempt-number batch)) (:id batch))]
            (repository/record-event! tx next-batch (:id actor) "reserved" nil nil)
            {:batch (public-batch next-batch)}))))))
 
