@@ -9,7 +9,7 @@
    "integration" '[alma-spei.integration.database-test alma-spei.integration.auth-test
                    alma-spei.integration.donors-test alma-spei.integration.donor-api-test
                    alma-spei.integration.demo-test alma-spei.integration.imports-test alma-spei.integration.bank-upload-test alma-spei.integration.review-test alma-spei.integration.reconciliation-test alma-spei.integration.decisions-test alma-spei.integration.execution-test alma-spei.integration.execution-reads-test
-                   alma-spei.integration.reports-test]})
+                   alma-spei.integration.reports-test alma-spei.integration.mailings-test]})
 
 (defn -main [& [suite]]
   (let [namespaces (get suites suite)]
