@@ -253,7 +253,6 @@
     (let [state @(rf/subscribe [:review/state])]
       [:section {:class "review-screen" :aria-labelledby "review-heading"}
        [:header {:class "page-heading"}
-        [:p {:class "eyebrow"} "IMPORT PRZELEWÓW"]
         [:h2 {:id "review-heading" :tab-index -1 :ref uploads/focus-heading} (if (= :batch (:mode state)) (if (:resolving state) "Wyjaśnij niejednoznaczną pozycję" "Podsumowanie importu") "Importy do dokończenia")]
         [:p (if (= :batch (:mode state)) (if (:resolving state) "Zdecyduj tylko o tym wyjątku. Pozostałe przelewy są już przygotowane." "System przygotowuje dopasowania i nowe wpłaty. Twojej decyzji wymagają tylko niejednoznaczne pozycje.") "Wybierz plik z listy, aby wrócić do sprawdzania przelewów.")]]
        (when (= :batch (:mode state)) [uploads/import-steps (if (:resolving state) 2 3)])

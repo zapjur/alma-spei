@@ -216,11 +216,9 @@
           report? (#{:ready :loading :page-error} status)]
       [:section {:class "import-screen" :aria-labelledby "import-heading" :aria-busy (boolean (events/active? state))}
        [:header {:class "page-heading"}
-        [:p {:class "eyebrow"} "NOWY IMPORT"]
         [:h2 {:id "import-heading" :tab-index -1 :ref focus-heading} "Import danych"]
         [:p "Wybierz typ dokumentu, aby sprawdzić jego zawartość."]]
        [import-steps report? source]
-       [:p {:class "import-development-note"} [:strong "Wersja testowa. "] "Używaj wyłącznie danych syntetycznych."]
        (when error [:div {:role "alert"}
                     [:p (if columns
                           (str "Wiersz " (:row columns) " pliku CSV ma " (:actual columns) " kolumn. Oczekiwana liczba kolumn to " (:expected columns) ". Sprawdź separator.")
