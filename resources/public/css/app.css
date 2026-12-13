@@ -842,6 +842,25 @@ input[type=checkbox], progress { accent-color: #35566d; }
 .import-table th, .import-table td { border-color: var(--line); }
 .import-table thead th { color: var(--ink); background: #eaf0f4; }
 
+.report-screen { display: grid; gap: 1rem; }
+.report-screen > section { display: grid; min-width: 0; gap: .85rem; }
+.report-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: end;
+  gap: .75rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: white;
+}
+.report-filters label { display: grid; gap: .35rem; min-width: 0; }
+.report-filters input, .report-filters select { width: 100%; min-width: 0; }
+.report-actions, .report-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.report-actions button[aria-pressed="true"] { border-color: var(--ink); font-weight: 700; }
+.report-screen .import-table-scroll { width: 100%; }
+.report-screen .import-table caption { padding: .8rem; text-align: left; font-weight: 600; }
+
 .mailing-screen, .mailing-section { display: grid; min-width: 0; gap: .85rem; }
 .mailing-filters {
   padding: 1rem;

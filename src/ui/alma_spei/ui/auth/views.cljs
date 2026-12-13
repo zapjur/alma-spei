@@ -9,6 +9,7 @@
             [alma-spei.ui.imports.execution-location :as execution-location]
             [alma-spei.ui.imports.navigation :as navigation]
             [alma-spei.ui.mailings.views :as mailings]
+            [alma-spei.ui.reports.views :as reports]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
             [alma-spei.ui.imports.review-location :as review-location]
@@ -35,6 +36,8 @@
                      (not (get-in state [:user :password-change-required]))) (assoc :screen :donors)
                 (and (#{:session :login :password} action) (:execution-route state) (:user state)
                      (not (get-in state [:user :password-change-required]))) (assoc :screen :execution)
+                (and (#{:session :login :password} action) (= "#reports" (:accepted-hash state)) (:user state)
+                     (not (get-in state [:user :password-change-required]))) (assoc :screen :reports)
                 (and (#{:session :login :password} action) (= "#mailings" (:accepted-hash state)) (:user state)
                      (not (get-in state [:user :password-change-required]))) (assoc :screen :mailings))]
     (if (and (:users state) (#{:create :edit :reset} action))
@@ -186,7 +189,8 @@
         review (review-location/parse hash)
         execution (execution-location/parse hash)
         donor (donor-location/parse hash)
-        section (get {"#new-import" :imports "#accounts" :accounts "#password" :password "#mailings" :mailings} hash)]
+        section (get {"#new-import" :imports "#accounts" :accounts "#password" :password
+                      "#reports" :reports "#mailings" :mailings} hash)]
     (assoc state :accepted-hash hash :route-sequence revision :temporary-password nil :temporary-account nil :notice nil
            :screen (cond execution :execution review :review donor :donors section section :else :home)
            :review-route (when review (assoc review :revision revision))
@@ -199,7 +203,8 @@
 (defn navigate! [state screen]
   (when (can-navigate?)
     (let [hash (get {:home "#start" :donors "#donors" :imports "#new-import" :accounts "#accounts"
-                     :password "#password" :review "#review" :execution "#imports/history/0" :mailings "#mailings"} screen)]
+                     :password "#password" :review "#review" :execution "#imports/history/0"
+                     :reports "#reports" :mailings "#mailings"} screen)]
       (when (not= hash (.-hash js/location))
         (.pushState js/history nil "" hash))
       (accept-route! state hash)
@@ -224,6 +229,7 @@
             (set! (.-hash js/location) previous))))))
 
 (defn purge-workspace! []
+  (rf/dispatch-sync [:reports/close])
   (rf/dispatch-sync [:mailings/close])
   (rf/dispatch-sync [:execution/close])
   (rf/dispatch-sync [:review/close])
@@ -233,6 +239,7 @@
 (defn lost-session? [db]
   (some #{:unauthenticated} [(get-in db [:donors :error]) (get-in db [:review :error])
                              (get-in db [:imports :error]) (get-in db [:execution :session-error])
+                             (get-in db [:reports :session-error])
                              (get-in db [:mailings :session-error])]))
 
 (defn nav-item [label active? disabled? action]
@@ -284,6 +291,7 @@
          [:<>
           [nav-item "Start" (= screen :home) disabled? #(choose (fn [] (navigate! state :home)))]
           [nav-item "Darczyńcy" (= screen :donors) disabled? #(choose (fn [] (navigate! state :donors)))]
+          [nav-item "Zestawienia finansowe" (= screen :reports) disabled? #(choose (fn [] (navigate! state :reports)))]
           [nav-item "Listy wysyłkowe" (= screen :mailings) disabled? #(choose (fn [] (navigate! state :mailings)))]
           [:p {:class "nav-group-label"} "IMPORTY"]
           [nav-item "Nowy import" (= screen :imports) disabled? #(choose (fn [] (navigate! state :imports)))]
@@ -333,6 +341,7 @@
           (= screen :review) [review/panel #(request! state :session "/api/auth/session" "GET" nil) (:review-route @state) csrf]
           (= screen :imports) [imports/panel #(request! state :session "/api/auth/session" "GET" nil) csrf]
           (= screen :donors) [donors/panel #(request! state :session "/api/auth/session" "GET" nil) csrf (:donor-route @state)]
+          (= screen :reports) [reports/panel csrf]
           (= screen :mailings) [mailings/panel csrf]
           :else [home state disabled?])]])
     (finally (remove-watch rf-db/app-db watch-key) (.removeEventListener js/window "hashchange" hash-handler) (reset! state {}))))
