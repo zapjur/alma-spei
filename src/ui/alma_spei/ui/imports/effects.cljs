@@ -47,7 +47,7 @@
                 (and upload? (= "invalid-structure" (:code body)) (validation/valid? contract/column-count-error (:columns body)))
                 (assoc :columns (:columns body)))))))
 
-(defn request! [xhr-factory dispatch {:keys [request-id file csrf separator retry batch-id offset limit source] :or {source "bank"} :as request} upload?]
+(defn request! [xhr-factory dispatch {:keys [request-id file csrf separator retry batch-id offset limit source currency] :or {source "bank"} :as request} upload?]
   (abort!)
   (let [xhr (xhr-factory)
         done? (atom false)
@@ -81,6 +81,7 @@
         (let [data (js/FormData.)]
           (.append data "file" file)
           (.append data "source" source)
+          (when currency (.append data "currency" currency))
           (when (contains? #{"," ";"} separator) (.append data "separator" separator))
           (when retry
             (.append data "retry-batch-id" (:id retry))

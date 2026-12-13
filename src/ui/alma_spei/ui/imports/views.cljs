@@ -1,5 +1,7 @@
 (ns alma-spei.ui.imports.views
   (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.imports.cancellation :as cancellation]
+            [alma-spei.common.domain.currencies :as currencies]
             [alma-spei.common.contracts.imports :as contract]
             [alma-spei.ui.imports.effects]
             [alma-spei.ui.imports.events :as events]
@@ -60,7 +62,7 @@
                              (rf/dispatch [:imports/start selected csrf retry? @confirmed (when bank? @policy)])))}
        [:h3 "Wybierz dokument"]
        [:label {:for "import-source"} "Typ dokumentu"
-        [:select {:id "import-source" :value source :disabled (or busy? retry-only?)
+        [:select {:id "import-source" :value source :disabled (or busy? (and retry-only? (not= "cancelled" (get-in state [:batch :state]))))
                   :on-change (fn [event]
                                (reset! confirmed false)
                                (rf/dispatch [:imports/choose-source (.. event -target -value)]))}
@@ -88,8 +90,10 @@
          [:fieldset {:class "file-policy" :disabled busy?}
           [:legend "Ustawienia źródła — raz dla całego pliku"]
           [:label {:for "import-currency"} "Waluta przelewów"
-           [:input {:id "import-currency" :required true :pattern "[A-Z]{3}" :max-length 3 :placeholder "np. PLN"
-                    :value (:currency @policy) :on-change #(swap! policy assoc :currency (str/upper-case (.. % -target -value)))}]]
+           [:select {:id "import-currency" :required true
+                     :value (:currency @policy) :on-change #(swap! policy assoc :currency (.. % -target -value))}
+            [:option {:value ""} "— wybierz walutę —"]
+            (for [currency currencies/values] ^{:key currency} [:option {:value currency} currency])]]
           [:label {:for "import-donor-type"} "Typ nowych darczyńców, jeśli jest znany dla tego pliku"
            [:select {:id "import-donor-type" :value (or (:new-donor-type @policy) "")
                      :on-change #(swap! policy assoc :new-donor-type (not-empty (.. % -target -value)))}
@@ -189,6 +193,11 @@
    [:button {:type "button" :disabled (not (and (= status :ready) (< (+ offset limit) total)))
              :on-click #(rf/dispatch [:imports/page :next])} "Następne wiersze"]])
 
+(defn report-section [{:keys [batch source] :as state}]
+  (if (contains? #{"master" "tax"} (or (:source-type batch) source))
+    [:section {:aria-label "Raport wierszy importu"} [report-table state] [pagination state]]
+    [:details {:class "review-secondary"} [:summary "Szczegóły odczytu pliku"] [report-table state] [pagination state]]))
+
 (defn import-steps [step & [source]]
   (let [labels (if (contains? #{"master" "tax"} source) ["Plik" "Sprawdzenie danych"]
                    ["Plik" "Sprawdzenie danych" "Weryfikacja" "Podsumowanie" "Zatwierdzenie"])
@@ -207,11 +216,9 @@
           report? (#{:ready :loading :page-error} status)]
       [:section {:class "import-screen" :aria-labelledby "import-heading" :aria-busy (boolean (events/active? state))}
        [:header {:class "page-heading"}
-        [:p {:class "eyebrow"} "NOWY IMPORT"]
         [:h2 {:id "import-heading" :tab-index -1 :ref focus-heading} "Import danych"]
         [:p "Wybierz typ dokumentu, aby sprawdzić jego zawartość."]]
        [import-steps report? source]
-       [:p {:class "import-development-note"} [:strong "Wersja testowa. "] "Używaj wyłącznie danych syntetycznych."]
        (when error [:div {:role "alert"}
                     [:p (if columns
                           (str "Wiersz " (:row columns) " pliku CSV ma " (:actual columns) " kolumn. Oczekiwana liczba kolumn to " (:expected columns) ". Sprawdź separator.")
@@ -221,18 +228,20 @@
          session-error? [:button {:type "button" :on-click refresh-session} "Odśwież sesję"]
          report? [:<>
                   [summary state]
+                  (when (and batch (cancellation/eligible? batch)) [cancellation/button batch csrf])
                   (when (and (= "bank" (:source-type batch)) (= "review" (:state batch)))
                     [:div {:class "next-step-card"}
                      [:div [:h3 "Następny krok: dopasuj darczyńców"]
                       [:p "Przejrzyj wiersze i wskaż, do kogo należy każdy przelew. Błędy w danych pozostają widoczne w raporcie."]]
                      [:a {:href (str "#review/" (:id batch) "/0") :class "button-primary"} "Przejdź do weryfikacji"]])
                   (when (= :loading status) [:p {:role "status"} "Pobieranie raportu…"])
-                  [:details {:class "review-secondary"} [:summary "Szczegóły odczytu pliku"] [report-table state] [pagination state]]
+                  [report-section state]
                   [:button {:type "button" :disabled (= :loading status) :on-click #(rf/dispatch [:imports/reload])} "Odśwież raport"]]
          (= :uncertain status) [:div [:p "Możesz sprawdzić znany import albo odszukać nową próbę w historii. Nie przesyłamy pliku ponownie automatycznie."]
                                 [:a {:href "#imports/history/0"} "Otwórz historię importów"]]
          :else [:<>
                 (when batch [summary state])
+                (when (and batch (cancellation/eligible? batch)) [cancellation/button batch csrf])
                 (when (or (nil? batch) (contains? #{:failed :retry-ready :uploading} status))
                   ^{:key (str (:form-key state) ":" (if (= status :failed) "retry" "upload"))} [upload-form state csrf])
                 (when (= :uploading status) [progress-panel state])])

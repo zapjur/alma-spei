@@ -1,5 +1,16 @@
 # Import, matching and rollback workflow
 
+## CONFIRMED — cancellation and retry (#94)
+
+A staff member may cancel the latest attempt when it is in review, approved but uncommitted, failed, or
+undone. Cancellation records the actor and time and preserves import history,
+staged rows, file identity, and any prior undo evidence. A committed import must
+be undone first. The same file can then be explicitly selected for a new attempt,
+including a different source type, with fresh parsing and review. A file hash and
+byte-count match is required; the retry chain remains linked and concurrent or
+stale requests are rejected. Cancellation never changes canonical donor or
+payment records. Active staging must finish or fail before cancellation.
+
 Current development delivery: [automatic reconciliation](automatic-reconciliation.md)
 supersedes manual review of every transfer. Certain matches and clear new profiles
 are staged automatically under explicit file settings; only exceptions require

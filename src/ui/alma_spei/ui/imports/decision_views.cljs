@@ -1,5 +1,7 @@
 (ns alma-spei.ui.imports.decision-views
-  (:require [alma-spei.ui.display :as display]
+  (:require [alma-spei.common.domain.currencies :as currencies]
+            [alma-spei.common.domain.provinces :as provinces]
+            [alma-spei.ui.display :as display]
             [alma-spei.ui.imports.decision-events :as events]
             [alma-spei.ui.imports.navigation :as navigation]
             [alma-spei.ui.imports.review-location :as location]
@@ -59,9 +61,13 @@
      [:div {:class "donor-edit-grid"}
       (for [field [:name :city :first-name :street :postal-code :province]]
         ^{:key field} [:label {:for (str "proposal-" (name field))} (get labels/fields field)
-                       [:input {:id (str "proposal-" (name field)) :value (get-in form [:profile field]) :max-length 500
-                                :required (contains? #{:name :city} field) :disabled (not (events/editable? (:editor state)))
-                                :on-change #(rf/dispatch [:decision/proposal-field field (.. % -target -value)])}]])]
+                       (let [attrs {:id (str "proposal-" (name field)) :value (get-in form [:profile field])
+                                    :disabled (not (events/editable? (:editor state)))
+                                    :on-change #(rf/dispatch [:decision/proposal-field field (.. % -target -value)])}]
+                         (if (= field :province)
+                           [:select attrs [:option {:value ""} "— nie podano —"]
+                            (for [value provinces/values] ^{:key value} [:option {:value value} value])]
+                           [:input (assoc attrs :max-length 500 :required (contains? #{:name :city} field))]))])]
      (when-not (:id form)
        [:<>
         [:label [:input {:type "checkbox" :checked (:checked-existing form)
@@ -96,11 +102,13 @@
         payments (get-in state [:aux :payments])]
     [:fieldset {:disabled disabled?}
      [:legend "2. Sprawdź wpłatę"]
-     [:p {:class "field-help"} "Sprawdź walutę w źródle, np. na wyciągu. Wpisz PLN, EUR lub inny potwierdzony kod. Następnie ustal, czy wpłatę trzeba dodać, czy już jest w bazie."]
+     [:p {:class "field-help"} "Sprawdź walutę w źródle, np. na wyciągu. Następnie ustal, czy wpłatę trzeba dodać, czy już jest w bazie."]
      [:p "Data i kwota pozostają zgodne z plikiem."]
      [:label {:for "decision-currency"} "W jakiej walucie wpłynęły pieniądze?"
-      [:input {:id "decision-currency" :value (:currency financial) :max-length 3 :auto-complete "off" :placeholder "np. PLN"
-               :on-change #(rf/dispatch [:decision/field [:financial :currency] (.. % -target -value)])}]]
+      [:select {:id "decision-currency" :value (:currency financial)
+                :on-change #(rf/dispatch [:decision/field [:financial :currency] (.. % -target -value)])}
+       [:option {:value ""} "— wybierz walutę —"]
+       (for [currency currencies/values] ^{:key currency} [:option {:value currency} currency])]]
      [:label {:for "decision-evidence"} "Na jakiej podstawie potwierdzasz walutę i brak podwójnego ujęcia?"
       [:textarea {:id "decision-evidence" :value (evidence-label (:evidence financial)) :max-length 500
                   :placeholder "Np. wyciąg z rachunku PLN; sprawdzono wcześniejsze importy i wpłaty darczyńcy."
@@ -142,7 +150,7 @@
       (= "invalid" (:validation-state row)) (conj "Popraw błędy w pliku i prześlij poprawiony plik jako nowy import.")
       (str/starts-with? (or (get-in row [:payload :amount]) "") "-") (conj "Kwota jest ujemna. Ten przelew nie może zostać zatwierdzony; zasady zwrotów wymagają ustalenia.")
       (= "unresolved" (:kind draft)) (conj "Wybierz darczyńcę lub przygotuj dane nowego darczyńcy.")
-      (not (re-matches #"[A-Z]{3}" (or (:currency financial) ""))) (conj "Podaj potwierdzoną walutę, np. PLN.")
+      (not (currencies/allowed (:currency financial))) (conj "Wybierz potwierdzoną walutę z listy.")
       (str/blank? (:evidence financial)) (conj "Opisz, jak sprawdzono walutę i wcześniejsze ujęcie wpłaty.")
       (= "unresolved" (:disposition financial)) (conj "Wybierz, czy dodać wpłatę, czy wskazać już zapisaną.")
       (and (= "existing" (:disposition financial)) (nil? (:donation-id draft))) (conj "Wskaż konkretną wpłatę z bazy.")

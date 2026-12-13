@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports-test
   (:require [alma-spei.ui.display :as display]
+            [alma-spei.ui.imports.cancellation :as cancellation]
             [alma-spei.ui.imports.decision-views :as decisions]
             [alma-spei.ui.imports.effects :as effects]
             [alma-spei.ui.imports.events :as events]
@@ -25,6 +26,23 @@
                       (events/separator [:imports/separator ";"])))
 (defn started [] (events/start (selected) [:imports/start :synthetic-file "synthetic-csrf" false false]))
 (defn ready [] (:db (events/finished (:db (started)) [:imports/finished 2 {:data data}])))
+
+(deftest cancelled-attempt-can-be-retried-with-another-source
+  (let [cancelled (assoc batch :state "cancelled" :source-type "master")
+        opened (events/open {} [:imports/open cancelled])
+        changed (events/choose-source opened [:imports/choose-source "tax"])]
+    (is (= "master" (get-in opened [:imports :source])))
+    (is (= "tax" (get-in changed [:imports :source])))
+    (is (events/retry-available? (:imports changed)))
+    (is (cancellation/eligible? (assoc batch :state "review")))
+    (is (cancellation/eligible? (assoc batch :state "approved")))
+    (is (not (cancellation/eligible? (assoc batch :state "committed"))))))
+(deftest currency-selection-is-required-for-the-new-policy
+  (let [db (selected)
+        invalid (events/start db [:imports/start :synthetic-file "synthetic-csrf" false false {:currency "XYZ" :new-donor-type nil}])
+        valid (events/start db [:imports/start :synthetic-file "synthetic-csrf" false false {:currency "PLN" :new-donor-type nil}])]
+    (is (nil? (:imports/upload invalid)))
+    (is (= "PLN" (get-in valid [:imports/upload :currency])))))
 
 (deftest client-file-preflight-and-explicit-csv-separator
   (is (nil? (events/file-error descriptor)))
@@ -69,6 +87,18 @@
       (is (= {:db done} (events/change-page done [:imports/page :next])))
       (is (= 0 (get-in (events/change-page done [:imports/page :previous]) [:imports/page :offset]))))
     (is (= "9999999999999999.9999" (get-in row [:payload :amount])))))
+
+(deftest source-reports-are-visible-without-expanding-bank-details
+  (doseq [source ["master" "tax"]]
+    (let [state {:batch (assoc batch :source-type source) :source "bank"}
+          section (views/report-section state)]
+      (is (= :section (first section)))
+      (is (= [views/report-table state] (nth section 2)))
+      (is (= [views/pagination state] (nth section 3)))))
+  (let [section (views/report-section {:batch batch})]
+    (is (= :details (first section)))
+    (is (not (:open (second section))))
+    (is (= [:summary "Szczegóły odczytu pliku"] (nth section 2)))))
 
 (deftest polish-display-keeps-exact-decimal-rounding-and-hides-technical-details
   (doseq [[raw expected] [["10.0000" "10,00"] ["30" "30,00"] ["1.235" "1,24"]

@@ -3,6 +3,7 @@
             [alma-spei.api.catalog :as catalog]
             [alma-spei.api.auth.crypto :as crypto]
             [alma-spei.api.auth.service :as auth]
+            [alma-spei.api.donors.correspondence :as correspondence]
             [alma-spei.api.donors.repository :as repository]
             [alma-spei.common.contracts.donors :as contract]
             [alma-spei.common.validation :as validation]
@@ -40,6 +41,7 @@
   (validate! contract/archive-donor input)
   (let [before (donor! tx id true)]
     (check-active-version! before (:version input))
+    (correspondence/archive-member! tx actor (:id before))
     (let [after (repository/archive! tx (:id before) actor)]
       (audit/record! tx actor (:id before) "archive" (audit/changes before after))
       {:donor (public-donor after)})))
@@ -67,6 +69,7 @@
       (check-active-version! source (:source-version input))
       (check-active-version! target (:target-version input))
       (let [profile (merge-profile source target (:field-choices input))
+            _ (correspondence/merge-members! tx actor source-id target-id)
             archived (repository/archive! tx source-id actor)
             updated (repository/update! tx target-id actor profile)
             source-event (audit/record! tx actor source-id "merge" (audit/changes source archived))

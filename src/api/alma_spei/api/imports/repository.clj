@@ -32,8 +32,15 @@
   (query tx ["UPDATE import_batches SET state='failed',failure_code=?,version=version+1,updated_at=now() WHERE id=?" reason id])
   (batch-row tx id))
 
+(defn cancel! [tx id]
+  (query tx ["UPDATE import_batches SET state='cancelled',failure_code=NULL,version=version+1,updated_at=now() WHERE id=?" id])
+  (batch-row tx id))
+
 (defn file-row [tx id]
   (one tx ["SELECT *,file_hash_sha256 AS fingerprint FROM import_files WHERE id=?" id]))
+
+(defn lock-file-by-hash! [tx hash]
+  (one tx ["SELECT * FROM import_files WHERE file_hash_sha256=? FOR UPDATE" hash]))
 
 (defn stage-row! [tx id row payload codes rule-version]
   (query tx ["INSERT INTO staged_rows(batch_id,worksheet_index,row_number,normalized_payload,validation_state,validation_codes,rule_version) VALUES (?,?,?,?::jsonb,?,?::jsonb,?)"

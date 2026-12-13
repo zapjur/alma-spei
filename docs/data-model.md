@@ -30,6 +30,35 @@ described below. The unresolved source semantics remain OPEN.
 
 Table names, cardinalities, keys, required fields and constraints are proposals. A group does not own or combine contributions. A spouse appearing in tax data is not automatically an established donor, group member or co-owner of an amount. Keep unresolved relationships in staging until reviewed.
 
+The correspondence-group foundation migration adds groups with a mailing header,
+primary donor, version and actor/timestamp metadata, and explicit donor memberships.
+A partial unique index permits at most one active membership per donor. Memberships
+do not alter donors or donations, and the runtime role cannot delete them. The
+migration refuses downgrade while group data exists. The later transactional
+service serializes membership changes with catalog and undo operations and enforces
+active primary membership, two to 100 distinct active donors, version checks, and audit.
+Archiving a primary recipient or leaving fewer than two members dissolves a group;
+merging across different groups requires staff to resolve memberships first. Group
+audit snapshots retain member identities and names for affected donor histories.
+Import undo blocks when an imported donor is referenced by a group or membership,
+including inactive memberships. HTTP endpoints and the group interface are separate
+work; this foundation does not itself provide them.
+
+## Task #106 mailing export history
+
+The additive `mailing_exports` table records an export ID, creator, timestamp,
+CSV/XLSX format, nonnegative output-row count and a versioned filter snapshot.
+The application role can select and insert, but cannot update, delete or truncate
+history. A downgrade refuses to discard existing entries. This migration does not
+generate exports or modify donor and donation records.
+
+The filter snapshot is a JSON object bounded to 4,096 bytes in its PostgreSQL text
+representation. The database does not establish that its contents are free of
+personal data. Before writing export history, the future export service must enforce
+an approved, versioned filter allowlist and exclude names, addresses, free text,
+credentials and other unnecessary personal data. Filter semantics, retention,
+delivery, cleanup, and privacy approval remain open; no real data is authorized.
+
 Reports need an approved authoritative representation for each period/source so master aggregates, tax transfers and bank receipts are not summed twice. Separate observed source values from reportable facts and keep a path from each included fact to its evidence. Do not interpret missing tax evidence as a verified negative.
 
 Keep raw uploads and row payloads only as necessary under approved retention and access controls. Provenance can retain hashes, locators, rule versions and decisions after raw data expiry, subject to policy. Audit before/after values contain personal data and require separate access and retention controls; they do not belong in operational logs.

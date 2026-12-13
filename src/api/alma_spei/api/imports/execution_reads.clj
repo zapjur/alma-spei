@@ -5,6 +5,8 @@
             [alma-spei.api.imports.review :as review]
             [alma-spei.api.imports.service :as imports]
             [alma-spei.api.imports.undo :as undo]
+            [alma-spei.api.imports.decisions :as decisions]
+            [alma-spei.api.imports.repository :as batches]
             [alma-spei.common.contracts.imports :as contract]
             [next.jdbc :as jdbc]))
 
@@ -16,6 +18,10 @@
       (if (= :history action)
         (let [result (repository/history tx limit offset)]
           {:uploaders (vec (distinct (map (fn [batch] {:id (str (:created-by batch)) :display-name (:uploaded-by-name batch)}) (:batches result))))
+           :cancellations (into [] (keep (fn [batch]
+                                           (when (= "cancelled" (:state batch))
+                                             (when-let [event (batches/one tx ["SELECT e.occurred_at,u.display_name FROM import_batch_events e JOIN users u ON u.id=e.actor_id WHERE e.batch_id=? AND e.event_type='cancelled' ORDER BY e.occurred_at DESC,e.id DESC LIMIT 1" (:id batch)])]
+                                               {:batch-id (str (:id batch)) :actor-name (:display-name event) :occurred-at (decisions/timestamp (:occurred-at event))})))) (:batches result))
            :batches (mapv imports/public-batch (:batches result)) :total (:total result) :limit limit :offset offset})
         (let [batch (review/batch! tx id)]
           (case action

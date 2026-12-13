@@ -1,5 +1,6 @@
 (ns alma-spei.ui.imports.review-views
   (:require [alma-spei.ui.imports.review-location :as location]
+            [alma-spei.ui.imports.cancellation :as cancellation]
             [alma-spei.ui.display :as display]
             [alma-spei.ui.imports.review-events]
             [alma-spei.ui.imports.decision-views :as decisions]
@@ -237,7 +238,11 @@
         (when (= stage :summary) [decisions/panel state csrf])])]))
 (defn batch-panel [state csrf]
   (if (:resolving state) [exception-panel state csrf]
-      ^{:key (get-in state [:work :batch-id])} [automatic/panel state csrf]))
+      (let [batch (get-in state [:automation :data :batch])]
+        [:<>
+         ^{:key (get-in state [:work :batch-id])} [automatic/panel state csrf]
+         (when (and (= :ready (get-in state [:automation :status])) batch (cancellation/eligible? batch))
+           [cancellation/button batch csrf])])))
 
 (defn panel [refresh-session route csrf]
   (r/with-let [last-route (volatile! route)
@@ -248,7 +253,6 @@
     (let [state @(rf/subscribe [:review/state])]
       [:section {:class "review-screen" :aria-labelledby "review-heading"}
        [:header {:class "page-heading"}
-        [:p {:class "eyebrow"} "IMPORT PRZELEWÓW"]
         [:h2 {:id "review-heading" :tab-index -1 :ref uploads/focus-heading} (if (= :batch (:mode state)) (if (:resolving state) "Wyjaśnij niejednoznaczną pozycję" "Podsumowanie importu") "Importy do dokończenia")]
         [:p (if (= :batch (:mode state)) (if (:resolving state) "Zdecyduj tylko o tym wyjątku. Pozostałe przelewy są już przygotowane." "System przygotowuje dopasowania i nowe wpłaty. Twojej decyzji wymagają tylko niejednoznaczne pozycje.") "Wybierz plik z listy, aby wrócić do sprawdzania przelewów.")]]
        (when (= :batch (:mode state)) [uploads/import-steps (if (:resolving state) 2 3)])

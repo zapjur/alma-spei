@@ -1,5 +1,6 @@
 (ns alma-spei.common.contracts.donors
   (:require [alma-spei.common.domain.donors :as domain]
+            [alma-spei.common.domain.provinces :as provinces]
             [alma-spei.common.validation :as validation]))
 
 (def entity-type [:enum "individual" "business" "organization"])
@@ -16,7 +17,7 @@
    [:first-name {:optional true} [:maybe :string]]
    [:street {:optional true} [:maybe :string]]
    [:postal-code {:optional true} [:maybe postal-code]]
-   [:province {:optional true} [:maybe :string]]])
+   [:province {:optional true} [:maybe (into [:enum] provinces/values)]]])
 
 (def create-donor (into [:map {:closed true}] profile-fields))
 (def update-donor (into [:map {:closed true} [:version version]] profile-fields))
@@ -85,14 +86,18 @@
   [:map {:closed true} [:donor donor] [:donations [:vector donation]]
    [:donations-total [:int {:min 0 :max 9007199254740991}]]])
 
-(def audit-value [:maybe [:or :string :boolean]])
+(def group-audit-value
+  [:map {:closed true}
+   [:id identifier] [:mailing-header :string] [:primary-donor-id identifier]
+   [:members [:vector [:map {:closed true} [:id identifier] [:name :string]]]]])
+(def audit-value [:maybe [:or :string :boolean group-audit-value]])
 (def audit-change
   [:map {:closed true}
-   [:field [:enum "entity-type" "name" "first-name" "street" "postal-code" "city" "province" "is-active"]]
+   [:field [:enum "entity-type" "name" "first-name" "street" "postal-code" "city" "province" "is-active" "correspondence-group"]]
    [:before audit-value] [:after audit-value]])
 (def audit-event
   [:map {:closed true} [:id identifier] [:actor-id identifier] [:actor-name [:string {:min 1}]]
-   [:occurred-at :string] [:action [:enum "create" "update" "archive" "merge"]]
+   [:occurred-at :string] [:action [:enum "create" "update" "archive" "merge" "correspondence"]]
    [:changes [:vector audit-change]]])
 (def history-response
   [:map {:closed true} [:events [:vector audit-event]]
@@ -105,7 +110,7 @@
    :first-name "Imię musi być tekstem."
    :street "Ulica musi być tekstem."
    :postal-code "Podaj kod pocztowy w formacie XX-XXX."
-   :province "Województwo musi być tekstem."
+   :province "Wybierz województwo z listy albo pozostaw pole puste."
    :version "Nieprawidłowa wersja danych. Odśwież formularz."
    :id "Nieprawidłowy identyfikator darczyńcy."
    :target-id "Wybierz prawidłowy profil docelowy."

@@ -1,5 +1,6 @@
 (ns alma-spei.common.contracts.source-rows
   (:require [alma-spei.common.validation :as validation]
+            [alma-spei.common.domain.provinces :as provinces]
             [clojure.string :as str]))
 
 (defn cell-text? [value]
@@ -23,7 +24,7 @@
    [:street {:optional true} cell-text]
    [:postal-code {:optional true} cell-text]
    [:city {:optional true} cell-text]
-   [:province {:optional true} cell-text]
+   [:province {:optional true} (into [:enum] provinces/values)]
    [:gender {:optional true} cell-text]
    [:observations [:vector {:max 18} observation]]])
 

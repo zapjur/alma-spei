@@ -3,10 +3,11 @@
             [alma-spei.api.imports.limits :as limits]
             [alma-spei.api.imports.xlsx :as xlsx]
             [alma-spei.common.contracts.source-rows :as source]
+            [alma-spei.common.domain.provinces :as provinces]
             [clojure.string :as str]))
 
 (def parse-version "master-parser-v1")
-(def mapping-version "master-observations-v1")
+(def mapping-version "master-observations-v2")
 (def width 26)
 (def profile-fields [:name :street :postal-code :city :province :gender])
 (def text-types #{nil "s" "inlineStr" "str"})
@@ -51,6 +52,9 @@
                                            (let [value (str/trim (cell-value (get cells index)))]
                                              (when-not (str/blank? value) [field value])))
                                          profile-fields))
+          profile (if-let [province (:province profile)]
+                    (assoc profile :province (or (provinces/normalize-source province) province))
+                    profile)
           payload (assoc profile :observations (into [] (keep #(observation % (get cells %))) (range 6 24)))
           codes (cond-> (into [] (distinct) (map #(case (first (:field %))
                                                     :name "invalid-master-name"

@@ -1,9 +1,11 @@
 (ns alma-spei.common.contracts.reconciliation
   (:require [alma-spei.common.contracts.imports :as imports]
             [alma-spei.common.contracts.decisions :as decisions]
-            [alma-spei.common.contracts.donors :as donors]))
+            [alma-spei.common.contracts.donors :as donors]
+            [alma-spei.common.domain.currencies :as currencies]))
 (def policy [:map {:closed true} [:currency decisions/currency] [:new-donor-type [:maybe [:enum "individual" "business" "organization"]]]])
-(def input [:map {:closed true} [:batch-version imports/positive-integer] [:policy policy]])
+(def input-policy (assoc policy 2 [:currency currencies/schema]))
+(def input [:map {:closed true} [:batch-version imports/positive-integer] [:policy input-policy]])
 (def archived-identity-match "archived-identity-match")
 (def exception-row [:map {:closed true} [:row imports/staged-row] [:reason :string]
                     [:new-profile-candidate :boolean]

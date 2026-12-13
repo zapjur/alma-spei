@@ -20,6 +20,7 @@
 (def fingerprint [:map {:closed true} [:file-hash-sha256 sha256] [:byte-count row-count]])
 (def failure [:map {:closed true} [:version positive-integer] [:failure-code failure-code]])
 (def retry-request [:map {:closed true} [:version positive-integer] [:confirmed [:= true]]])
+(def cancel-request [:map {:closed true} [:version positive-integer] [:confirmed [:= true]]])
 
 (defn counts-valid? [{:keys [total-rows valid-rows invalid-rows reviewed-rows state]}]
   (let [unknown? (every? nil? [total-rows valid-rows invalid-rows reviewed-rows])
