@@ -21,8 +21,11 @@
 
 (defonce parser-permit (Semaphore. 1))
 
+(def ^:private upload-fields
+  #{"file" "source" "separator" "retry-batch-id" "version" "confirmed" "currency"})
+
 (defn parse-options [params]
-  (when-not (and (every? #{"file" "source" "separator" "retry-batch-id" "version" "confirmed" "currency"} (keys params))
+  (when-not (and (every? upload-fields (keys params))
                  (contains? #{"bank" "master" "tax"} (get params "source"))
                  (every? #(and (string? %) (<= (count %) 255)) (vals (dissoc params "file"))))
     (limits/reject! "invalid-structure"))
@@ -80,21 +83,25 @@
               params (try
                        (multipart/parse-multipart-params
                         (assoc request :body body)
-                        {:max-file-size limits/file-bytes :max-file-count 6 :encoding "UTF-8"
+                        ;; Ring counts both form fields and files toward this limit.
+                        {:max-file-size limits/file-bytes :max-file-count (count upload-fields) :encoding "UTF-8"
                          :store (fn [{:keys [filename stream]}]
                                   (when (> (vswap! files inc) 1) (limits/reject! "invalid-structure"))
                                   (private-storage! #(private/create-file! file))
                                   (with-open [out (io/output-stream (.toFile file))]
                                     (io/copy (limits/bounded-stream stream limits/file-bytes) out))
                                   {:filename filename})})
-                       (catch clojure.lang.ExceptionInfo e (throw e))
+                       (catch clojure.lang.ExceptionInfo e
+                         (if (contains? (ex-data e) :max-file-count)
+                           (limits/reject! "invalid-structure")
+                           (throw e)))
                        (catch org.apache.commons.fileupload2.core.FileUploadSizeException _ (limits/reject! 413 "resource-limit"))
                        (catch Exception _ (limits/reject! "invalid-structure")))
               options (parse-options params)]
           ;; Include multipart epilogue bytes in the whole-request budget.
           (io/copy body (java.io.OutputStream/nullOutputStream))
-          (when-not (and (= @files 1) (map? (get params "file"))
-                         (<= (count (dissoc params "file")) 6)) (limits/reject! "invalid-structure"))
+          (when-not (and (= @files 1) (map? (get params "file")))
+            (limits/reject! "invalid-structure"))
           {:status 201 :body (process-file! ds token (.toFile file) (get-in params ["file" :filename]) options)})
         (finally
           (Files/deleteIfExists file)

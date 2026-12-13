@@ -182,7 +182,8 @@
                     {:entity-type "organization" :name "Synthetic Organization"
                      :street "ul. Testowa 1" :postal-code "30-001" :city "Kraków"}) result (commit! plan) undone (undo! result)
         reimport (fixture/upload "renamed-synthetic.csv" (.getBytes ^String (:source-text plan) "UTF-8")
-                                 {"source" "bank" "separator" ";" "retry-batch-id" (get-in undone [:body :batch :id])
+                                 {"source" "bank" "separator" ";" "currency" "PLN"
+                                  "retry-batch-id" (get-in undone [:body :batch :id])
                                   "version" (str (get-in undone [:body :batch :version])) "confirmed" "true"} {})
         batch (get-in reimport [:body :batch])
         report (successful (call :post (review/path batch "/reconciliation")
