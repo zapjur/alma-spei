@@ -78,6 +78,19 @@
     (is (= 409 (:status (fixture/upload "synthetic.csv" bytes fields {}))))
     (is (= before (canonical)))))
 
+(deftest cancelled-bank-csv-can-be-retried-with-currency
+  (let [contents "2026-01-02;Synthetic Sender;Synthetic evidence;12.3400\n"
+        batch (batch contents)
+        cancelled (call :post (path batch "/cancel") {:version (:version batch) :confirmed true})
+        retry (fixture/upload "synthetic.csv" (.getBytes contents "UTF-8")
+                              {"source" "bank" "separator" ";" "currency" "PLN"
+                               "retry-batch-id" (:id batch)
+                               "version" (str (get-in cancelled [:body :batch :version])) "confirmed" "true"} {})]
+    (is (= 200 (:status cancelled)))
+    (is (= 201 (:status retry)))
+    (is (= (:id batch) (get-in retry [:body :batch :retry-of])))
+    (is (= 2 (get-in retry [:body :batch :attempt-number])))))
+
 (deftest cancellation-serializes-concurrent-requests
   (let [batch (batch) gate (promise)
         cancel #(future @gate (call :post (path batch "/cancel") {:version (:version batch) :confirmed true}))

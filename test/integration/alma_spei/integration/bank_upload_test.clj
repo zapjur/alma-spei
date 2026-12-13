@@ -20,7 +20,8 @@
             [clojure.test :refer [deftest is use-fixtures]]
             [migratus.core :as migratus]
             [muuntaja.core :as muuntaja]
-            [next.jdbc :as jdbc])
+            [next.jdbc :as jdbc]
+            [ring.middleware.multipart-params :as multipart-params])
   (:import [java.io ByteArrayInputStream ByteArrayOutputStream InputStream]
            [java.net URI]
            [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers]
@@ -154,11 +155,21 @@
   (is (= 400 (:status (upload "synthetic.csv" (byte-array [1]) {"source" "tax"} {}))))
   (is (= 0 (count-of "import_files"))))
 
+(deftest multipart-part-limit-rejection-returns-a-validation-error
+  (with-redefs [multipart-params/parse-multipart-params
+                (fn [_ {:keys [max-file-count]}]
+                  (throw (ex-info "Max file count exceeded" {:max-file-count max-file-count})))]
+    (let [response (upload)]
+      (is (= 400 (:status response)))
+      (is (= "invalid-structure" (get-in response [:body :code])))
+      (is (zero? (count-of "import_batches"))))))
+
 (deftest duplicates-are-rejected-before-parser-and-retries-require-original-bytes
   (let [bytes (.getBytes fixture/sample-csv "UTF-8")
         failed (with-redefs [bank/parse! (fn [& _] (limits/reject! "parse-failed"))] (upload))
         batch (repository/one (:ds *context*) ["SELECT * FROM import_batches"])
-        fields {"source" "bank" "separator" ";" "retry-batch-id" (str (:id batch)) "version" "2" "confirmed" "true"}]
+        fields {"source" "bank" "separator" ";" "currency" "PLN"
+                "retry-batch-id" (str (:id batch)) "version" "2" "confirmed" "true"}]
     (is (= 400 (:status failed)))
     (is (= (str (:id batch)) (get-in failed [:body :batch-id])))
     (is (= "failed" (get-in failed [:body :batch :state])))
