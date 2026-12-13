@@ -53,11 +53,11 @@ history. A downgrade refuses to discard existing entries. This migration does no
 generate exports or modify donor and donation records.
 
 The filter snapshot is a JSON object bounded to 4,096 bytes in its PostgreSQL text
-representation. The database does not establish that its contents are free of
-personal data. Before writing export history, the future export service must enforce
-an approved, versioned filter allowlist and exclude names, addresses, free text,
-credentials and other unnecessary personal data. Filter semantics, retention,
-delivery, cleanup, and privacy approval remain open; no real data is authorized.
+representation. The database checks the shape and size. The
+[mailing export service](task-107-mailing-export.md) restricts the snapshot to
+versioned year filters and retains export metadata without saving mailing files.
+Production retention, handling of downloaded files and privacy approval remain
+open.
 
 Reports need an approved authoritative representation for each period/source so master aggregates, tax transfers and bank receipts are not summed twice. Separate observed source values from reportable facts and keep a path from each included fact to its evidence. Do not interpret missing tax evidence as a verified negative.
 

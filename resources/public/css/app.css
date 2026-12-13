@@ -860,6 +860,33 @@ input[type=checkbox], progress { accent-color: #35566d; }
 .report-actions button[aria-pressed="true"] { border-color: var(--ink); font-weight: 700; }
 .report-screen .import-table-scroll { width: 100%; }
 .report-screen .import-table caption { padding: .8rem; text-align: left; font-weight: 600; }
+
+.mailing-screen, .mailing-section { display: grid; min-width: 0; gap: .85rem; }
+.mailing-filters {
+  padding: 1rem;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.mailing-filters fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+  gap: .75rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.mailing-filters label { display: grid; min-width: 0; gap: .35rem; }
+.mailing-filters input { width: 100%; min-width: 0; }
+.mailing-counts, .mailing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
+.mailing-counts { margin: 0; align-items: stretch; }
+.mailing-counts div { flex: 1 1 12rem; padding: .8rem 1rem; border: 1px solid var(--line);
+  border-radius: var(--radius-md); background: white; }
+.mailing-counts dd { margin: .25rem 0 0; font-size: 1.3rem; font-weight: 700; }
+.mailing-table-scroll { width: 100%; }
+.mailing-table caption { padding: .8rem; text-align: left; font-weight: 600; }
 .decision-preview, .guided-review-editor { padding: 1.25rem; }
 .review-work-heading { gap: 1.25rem; }
 .donor-list > h2 { margin-bottom: 1rem; }

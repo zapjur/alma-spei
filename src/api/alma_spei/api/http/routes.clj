@@ -6,6 +6,7 @@
             [alma-spei.api.http.imports :as imports]
             [alma-spei.api.http.import-execution :as execution]
             [alma-spei.api.http.review-decisions :as decisions]
+            [alma-spei.api.http.mailings :as mailings]
             [alma-spei.api.http.reports :as reports]
             [alma-spei.api.http.middleware :as middleware]
             [alma-spei.common.contracts.health :as contract]
@@ -46,7 +47,8 @@
                                                     :responses {200 {:body contract/response}
                                                                 503 {:body contract/response}}}}]]
                        (concat (auth/routes ds settings) (donors/routes ds settings) (execution/routes ds settings)
-                               (imports/routes ds settings) (decisions/routes ds settings) (reports/routes ds settings)))
+                               (imports/routes ds settings) (decisions/routes ds settings) (mailings/routes ds settings)
+                               (reports/routes ds settings)))
                  {:data {:muuntaja muuntaja/instance
                          :coercion coercion/coercion
                          :middleware [format/format-middleware
