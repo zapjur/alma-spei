@@ -4,25 +4,32 @@
 (def ^:private bank-payments
   " FROM active_donations AS payment
     JOIN import_batches AS batch ON batch.id = payment.import_batch_id
+    JOIN donors AS donor ON donor.id = payment.donor_id
     JOIN import_commit_items AS item ON item.created_payment_batch_id = batch.id
       AND item.donation_id = payment.id AND item.kind = 'new-payment'
     WHERE batch.source_type = 'bank' AND batch.state = 'committed'
-      AND payment.received_on BETWEEN ?::date AND ?::date")
+      AND payment.received_on BETWEEN ?::date AND ?::date
+      AND payment.amount >= COALESCE(?::numeric, payment.amount)
+      AND (?::text = 'all' OR donor.is_active = ?)")
 
-(defn bank-totals [tx grain from to]
-  (query tx [(str "SELECT to_char(date_trunc(?::text, payment.received_on::timestamp), 'YYYY-MM-DD') AS period_start,
+(defn- bank-args [{:keys [from to minimum-amount donor-status] :or {donor-status "all"}}]
+  [from to minimum-amount donor-status (= donor-status "active")])
+
+(defn bank-totals [tx {:keys [grain] :as filters}]
+  (query tx (into [(str "SELECT to_char(date_trunc(?::text, payment.received_on::timestamp), 'YYYY-MM-DD') AS period_start,
                          payment.currency, SUM(payment.amount)::text AS amount, COUNT(*) AS payment_count"
-                  bank-payments
-                  " GROUP BY 1, 2 ORDER BY 1, 2")
-             grain from to]))
+                        bank-payments
+                        " GROUP BY 1, 2 ORDER BY 1, 2")
+                   grain]
+                  (bank-args filters))))
 
-(defn bank-rows [tx from to limit offset]
-  (query tx [(str "SELECT payment.id AS payment_id, payment.donor_id,
+(defn bank-rows [tx filters limit offset]
+  (query tx (into [(str "SELECT payment.id AS payment_id, payment.donor_id,
                          to_char(payment.received_on, 'YYYY-MM-DD') AS received_on, payment.amount::text AS amount,
                          payment.currency, batch.id AS batch_id, item.worksheet_index, item.row_number"
-                  bank-payments
-                  " ORDER BY payment.received_on, payment.id LIMIT ? OFFSET ?")
-             from to limit offset]))
+                        bank-payments
+                        " ORDER BY payment.received_on, payment.id LIMIT ? OFFSET ?")]
+                  (conj (bank-args filters) limit offset))))
 
 (defn tax-source-rows [tx batch-id limit offset]
   (query tx ["SELECT s.batch_id, s.worksheet_index, s.row_number,
@@ -36,13 +43,14 @@
               ORDER BY s.worksheet_index, s.row_number LIMIT ? OFFSET ?"
              batch-id limit offset]))
 
-(defn tax-evidence-rows [tx batch-id limit offset]
+(defn tax-evidence-rows [tx batch-id tax-year limit offset]
   (query tx ["SELECT e.batch_id, e.worksheet_index, e.row_number, e.donor_id, e.subject_role, e.tax_year
               FROM tax_identification_evidence AS e
               JOIN import_batches AS b ON b.id = e.batch_id
               WHERE b.id = ? AND b.state IN ('review', 'committed')
+                AND (?::integer IS NULL OR e.tax_year = ?)
               ORDER BY e.worksheet_index, e.row_number, e.subject_role LIMIT ? OFFSET ?"
-             batch-id limit offset]))
+             batch-id tax-year tax-year limit offset]))
 
 (defn historical-rows [tx batch-id limit offset]
   (query tx ["WITH eligible AS (

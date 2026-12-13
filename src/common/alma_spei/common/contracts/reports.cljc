@@ -23,7 +23,8 @@
 
 (def date-range
   [:and [:map {:closed true} [:kind [:= "date-range"]] [:from calendar-date] [:to calendar-date]]
-   [:fn #(not (pos? (compare (:from %) (:to %))))]])
+   [:fn #(let [{:keys [from to]} %]
+           (and (string? from) (string? to) (not (pos? (compare from to)))))]])
 (def tax-year [:map {:closed true} [:kind [:= "tax-year"]] [:year year]])
 (def period [:multi {:dispatch :kind} ["date-range" date-range] ["tax-year" tax-year]])
 
@@ -70,8 +71,42 @@
    ["payment" payment-row] ["tax-source" tax-source-row] ["tax-evidence" tax-evidence-row]
    ["historical-observation" historical-row]])
 
+(def donor-status [:enum "all" "active" "archived"])
+(def grain [:enum "month" "year"])
+(def page-fields [[:limit {:optional true} [:int {:min 1 :max 100}]]
+                  [:offset {:optional true} [:int {:min 0 :max 2147483647}]]])
+(def bank-filter-fields [[:period date-range] [:grain grain]
+                         [:donor-status {:optional true} donor-status]
+                         [:minimum-amount {:optional true} minimum-amount]])
+(def bank-filters (into [:map {:closed true}] bank-filter-fields))
+(def bank-query (into bank-filters page-fields))
+(def evidence-query
+  [:and
+   (into [:map {:closed true}
+          [:kind [:enum "tax-source" "tax-evidence" "historical-observation"]]
+          [:tax-year {:optional true} year]]
+         page-fields)
+   [:fn #(or (nil? (:tax-year %)) (= "tax-evidence" (:kind %)))]])
+(def export-request
+  [:map {:closed true}
+   [:format [:enum "csv" "xlsx"]]
+   [:filters bank-filters]])
+(def bank-response
+  [:map {:closed true}
+   [:totals [:vector [:map {:closed true}
+                      [:period-start calendar-date] [:currency currency]
+                      [:amount [:re #"^-?[0-9]+\.[0-9]{4}$"]]
+                      [:payment-count imports/positive-integer]]]]
+   [:total-payments [:int {:min 0}]]
+   [:payments [:vector payment-row]]])
+(def evidence-response
+  [:map {:closed true}
+   [:rows [:vector report-row]]
+   [:has-more :boolean]])
+
 (def messages
   {:period "Wybierz prawidłowy okres lub rok podatkowy."
+   :format "Wybierz format CSV albo XLSX."
    :minimum-amount "Podaj kwotę jako liczbę dziesiętną z kropką, z maksymalnie czterema miejscami po przecinku."
    :tax-evidence "Wybierz prawidłowy status identyfikacji podatkowej."
    :donor-status "Wybierz prawidłowy status darczyńcy."})
