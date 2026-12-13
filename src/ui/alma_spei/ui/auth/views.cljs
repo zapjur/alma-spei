@@ -237,7 +237,6 @@
 (defn home [state disabled?]
   [:section {:class "home-screen" :aria-labelledby "home-heading"}
    [:header {:class "page-heading"}
-    [:p {:class "eyebrow"} "TWOJE MIEJSCE PRACY"]
     [:h2 {:id "home-heading"} "Od czego zaczynamy?"]
     [:p "Znajdź darczyńcę lub przygotuj import nowych przelewów."]]
    [:div {:class "task-grid"}
@@ -270,8 +269,8 @@
   (r/with-let [expanded? (r/atom false)
                choose (fn [action] (when (action) (reset! expanded? false)))]
     [:aside {:class "app-sidebar" :aria-label "Panel aplikacji"}
-     [:div {:class "brand"} [:span {:class "brand-mark" :aria-hidden true} "a"]
-      [:div [:h1 "Alma Spei"] [:span "Baza darczyńców"]]]
+     [:div {:class "brand"} [:img {:class "brand-logo" :src "/images/alma-spei-logo.png" :alt "Alma Spei — Hospicjum dla Dzieci"}]
+      [:span {:class "brand-caption"} "Baza darczyńców"]]
      [:button {:type "button" :class "sidebar-toggle" :aria-expanded @expanded? :aria-controls "sidebar-navigation"
                :on-click #(swap! expanded? not)} (if @expanded? "Zamknij menu" "Menu")]
      [:div {:id "sidebar-navigation" :class (str "sidebar-menu" (when @expanded? " is-open"))}
@@ -290,7 +289,6 @@
             [nav-item "Konta użytkowników" (= screen :accounts) disabled?
              #(choose (fn [] (when (navigate! state :accounts) (request! state :accounts "/api/accounts" "GET" nil) true)))])])]
       [:div {:class "sidebar-account"}
-       [:p {:class "field-help"} "Wersja testowa · dane fikcyjne"]
        [:span {:class "account-label"} "Zalogowano jako"] [:strong (:display-name user)]
        [:button {:type "button" :class "button-quiet" :disabled busy
                  :on-click #(do (purge-workspace!) (.replaceState js/history nil "" (str (.-pathname js/location) (.-search js/location)))
@@ -315,8 +313,8 @@
        (when user [sidebar state user screen disabled? busy])
        [:main {:id "workspace-content" :class (if user "workspace-content" "signin-content") :tab-index -1 :aria-busy busy}
         (when-not user
-          [:div {:class "brand signin-brand"} [:span {:class "brand-mark" :aria-hidden true} "a"]
-           [:div [:h1 "Alma Spei"] [:span "Baza darczyńców"]]])
+          [:div {:class "brand signin-brand"} [:img {:class "brand-logo" :src "/images/alma-spei-logo.png" :alt "Alma Spei — Hospicjum dla Dzieci"}]
+           [:span {:class "brand-caption"} "Baza darczyńców"]])
         (when error [:p {:role "alert" :class "notice notice-error"} error])
         (when busy [:p {:role "status"} "Proszę czekać…"])
         (when notice [:p {:role "status"} notice])

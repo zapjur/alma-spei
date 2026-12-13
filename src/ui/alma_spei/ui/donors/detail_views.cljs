@@ -235,9 +235,10 @@
   (let [profile (:profile state)
         saving? (= :saving (:save-status state))]
     [:section {:class "donor-details" :aria-labelledby "donor-detail-heading"}
-     [:button {:type "button" :disabled saving?
-               :on-click #(location/open! nil)} "Wróć do listy"]
-     [:h2 {:id "donor-detail-heading" :tab-index -1 :ref focus-heading} (or (:name profile) "Karta darczyńcy")]
+     [:header {:class "donor-detail-heading"}
+      [:h2 {:id "donor-detail-heading" :tab-index -1 :ref focus-heading} (or (:name profile) "Karta darczyńcy")]
+      [:button {:type "button" :disabled saving?
+                :on-click #(location/open! nil)} "Wróć do listy"]]
      (when-let [notice (get {:saved "Zapisano zmiany." :merged "Profile zostały połączone." :archived "Profil został zarchiwizowany."} (:notice state))]
        [:p {:role "status"} notice])
      (cond
@@ -245,20 +246,22 @@
        (nil? profile) [read-error (get-in state [:payments :error]) #(refresh! state) refresh-session]
        :else
        [:<>
-        [:h3 "Dane darczyńcy"]
-        [:dl {:class "donor-profile"}
-         (for [field (concat events/editable-fields [:is-active])]
-           ^{:key field} [:div [:dt (get labels/fields field)]
-                          [:dd (case field :entity-type (get labels/entity-types (get profile field))
-                                     :is-active (if (:is-active profile) "Aktywny" "Archiwalny")
-                                     (or (not-empty (get profile field)) "—"))]])]
-        (if (:editing? state) [edit-form state csrf]
-            [:button {:type "button" :on-click #(rf/dispatch [:donors/edit-start])} "Edytuj dane"])
-        [:button {:type "button" :disabled saving? :on-click #(refresh! state)} "Odśwież kartę"]
-        (when (and (:is-active profile) (not (:editing? state)))
-          [:<>
-           [:button {:type "button" :disabled saving? :on-click #(rf/dispatch [:donors/management-open :archive])} "Archiwizuj profil"]
-           [:button {:type "button" :disabled saving? :on-click #(rf/dispatch [:donors/management-open :merge])} "Połącz z innym profilem"]])
+        [:section {:class "donor-profile-section" :aria-labelledby "donor-profile-heading"}
+         [:h3 {:id "donor-profile-heading"} "Dane darczyńcy"]
+         [:dl {:class "donor-profile"}
+          (for [field (concat events/editable-fields [:is-active])]
+            ^{:key field} [:div [:dt (get labels/fields field)]
+                           [:dd (case field :entity-type (get labels/entity-types (get profile field))
+                                      :is-active (if (:is-active profile) "Aktywny" "Archiwalny")
+                                      (or (not-empty (get profile field)) "—"))]])]
+         (if (:editing? state) [edit-form state csrf]
+             [:div {:class "donor-detail-actions"}
+              [:button {:type "button" :on-click #(rf/dispatch [:donors/edit-start])} "Edytuj dane"]
+              [:button {:type "button" :disabled saving? :on-click #(refresh! state)} "Odśwież kartę"]
+              (when (and (:is-active profile) (not (:editing? state)))
+                [:<>
+                 [:button {:type "button" :disabled saving? :on-click #(rf/dispatch [:donors/management-open :archive])} "Archiwizuj profil"]
+                 [:button {:type "button" :disabled saving? :on-click #(rf/dispatch [:donors/management-open :merge])} "Połącz z innym profilem"]])])]
         (when (:management state) [management-dialog state csrf])
         ^{:key (:id profile)} [correspondence/panel state csrf]
         [payment-history state refresh-session]

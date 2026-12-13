@@ -62,7 +62,6 @@
   (let [history (:history state) data (:data history) uploaders (into {} (map (juxt :id :display-name) (:uploaders data)))
         cancellations (into {} (map (juxt :batch-id identity) (:cancellations data)))]
     [:section [:header {:class "page-heading"}
-               [:p {:class "eyebrow"} "IMPORTY"]
                [:h2 {:tab-index -1 :ref uploads/focus-heading} "Historia importów"]
                [:p "Sprawdź, na jakim etapie jest plik. Niedokończony import możesz otworzyć i kontynuować."]]
      [:button {:type "button" :disabled (= :loading (:status history)) :on-click #(rf/dispatch [:execution/refresh :history (get-in state [:route :offset])])} "Odśwież historię"]
@@ -87,7 +86,6 @@
   (let [preview (:preview state) data (:data preview) metadata (:preview data) outcome (get-in state [:outcome :data])
         enabled? (get-in state [:capabilities :data :commit-enabled]) backup (get-in state [:backup :data :backup]) disabled? (or (events/busy? state) (events/unresolved? state))]
     [:section [:header {:class "page-heading"}
-               [:p {:class "eyebrow"} "OSTATNI KROK"]
                [:h2 {:tab-index -1 :ref uploads/focus-heading} "Zatwierdź sprawdzone przelewy"]
                [:p "Sprawdź podsumowanie. Dopiero przycisk zatwierdzenia zapisze darczyńców i wpłaty w bazie."]]
      [uploads/import-steps 4]
